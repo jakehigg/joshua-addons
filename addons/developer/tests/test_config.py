@@ -17,6 +17,10 @@ from joshua_developer.config import (
     settings_from_env,
 )
 
+ADDON_DIR = Path(__file__).resolve().parents[1]
+# The base image of a run: the image the addon ships with its validators.
+BASE_IMAGE = "ghcr.io/jakehigg/joshua-addons-developer-worker"
+
 
 def write_config(tmp_path: Path, data: object) -> Path:
     path = tmp_path / "developer.yaml"
@@ -324,6 +328,22 @@ def test_a_container_runtime_needs_a_worker_image(tmp_path: Path, runtime: str) 
         settings_from_env(env)
     settings = settings_from_env({**env, "WORKER_IMAGE": "example/worker:1"})
     assert settings.worker_runtime == runtime
+
+
+def test_the_default_image_of_a_run_is_the_base_image() -> None:
+    """The compose file and the chart values run a task in the base image."""
+    compose = yaml.safe_load((ADDON_DIR / "docker-compose.yml").read_text())
+    default = compose["services"]["developer"]["environment"]["WORKER_IMAGE"]
+    assert default.startswith(f"${{WORKER_IMAGE:-{BASE_IMAGE}:")
+    values = yaml.safe_load((ADDON_DIR / "values.yaml").read_text())
+    assert values["env"]["WORKER_IMAGE"].startswith(f"{BASE_IMAGE}:")
+
+
+def test_your_own_image_takes_the_place_of_the_base_image(tmp_path: Path) -> None:
+    """WORKER_IMAGE is the image of a run, so your own image on the base one wins."""
+    env = {"DEVELOPER_CONFIG": str(tmp_path / "x.yaml"), "WORKER_RUNTIME": "docker"}
+    settings = settings_from_env({**env, "WORKER_IMAGE": " ghcr.io/you/my-worker:2026-11-13 "})
+    assert settings.worker_image == "ghcr.io/you/my-worker:2026-11-13"
 
 
 def test_the_worker_start_grace_comes_from_the_environment(tmp_path: Path) -> None:

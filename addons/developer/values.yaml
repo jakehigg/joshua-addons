@@ -92,8 +92,9 @@ env:
   DEVELOPER_DATA_DIR: /data
   DEVELOPER_CONFIG: /etc/joshua-addon/developer.yaml
   WORKER_RUNTIME: kubernetes
-  # The worker image. Use the same version as this chart. For your own
-  # worker image, set worker.image below: it wins over this value.
+  # The base image of a run, which holds the validators. Use the same version
+  # as this chart. For your own image on it, set worker.image below: it wins
+  # over this value.
   WORKER_IMAGE: ghcr.io/jakehigg/joshua-addons-developer-worker:0.4.1
   # The name a worker uses to reach the manager: the Service name, which is
   # the release name. Set it to the name of your release.

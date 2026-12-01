@@ -546,7 +546,7 @@ applies before the value in the file.
 | `CORE_URL` | empty | The address of joshua-ai core, such as `http://core:8000` (Compose) or `http://joshua-core:8000` (Kubernetes). A run reads `GET /v1/limits` from it, which needs no bearer. A task that ends reports its tokens to `POST /v1/usage` with `JOSHUA_TOKEN_DEVELOPER` (see "The token usage of a task"). Without it, the limits are unknown and no usage is reported. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | empty | The Claude token of the forwarder. Without it, the forwarder answers 503. |
 | `WORKER_RUNTIME` | `stub` | `docker`, `kubernetes`, or `stub`. `stub` starts no worker and records a fake `success` report, to test the tools. |
-| `WORKER_IMAGE` | empty | The worker image. `docker` and `kubernetes` need it. Use the worker of the same release, or your own image (see "Using your own worker image"). On Kubernetes, the chart value `worker.image` sets it. |
+| `WORKER_IMAGE` | empty | The image of a run. `docker` and `kubernetes` need it. The compose file and the chart values set it to the base image of the release, which holds the validators (see "The base worker image"). Your own image, built on the base one, takes its place (see "Using your own worker image"). On Kubernetes, the chart value `worker.image` sets it. |
 | `MANAGER_HOST` | `developer` | The name a worker uses to reach the manager. |
 | `WORKER_NETWORK` | `developer_workers` | The Docker network of the workers. |
 | `PUBLIC_NETWORK` | `bridge` | The Docker network a worker also joins with `network: on`. |
@@ -1003,19 +1003,52 @@ worker gets `HOME=/tmp/home`, which goes with the worker. The manager runs
 as uid 1000 and must be able to write the root of the storage. When it
 cannot, a task fails with `the work directory was not made`.
 
+## The base worker image
+
+Each task runs in one pre-built image, `WORKER_IMAGE`. The default is
+`ghcr.io/jakehigg/joshua-addons-developer-worker` of your release: the base
+image. There is no image for each repository.
+
+The base image holds the validators of a run: `pytest`, `yamllint`, `helm`,
+`kustomize`, and `kubeconform`, with the Kubernetes schemas that
+`kubeconform` needs. So a task can validate what it writes. "The validators
+in the image" in [the worker README](../developer-worker/README.md#the-validators-in-the-image)
+names each version and gives the `kubeconform` command.
+
+A task has no route to the open web and no package cache. A tool that is not
+in the image is not available: `pip install` and `helm repo add` fail. The
+`packages` block opens the registries that you name in it (see "The package
+proxy"), and no other host. For another tool, build your own image on the
+base one.
+
 ## Using your own worker image
 
 A task needs the toolchain of its project. `WORKER_IMAGE` can be your own
 image, with the compilers and the tools that your repositories need. Build it
-`FROM` the worker image of your release, so it keeps the worker program:
+on the base image, so it keeps the worker program and the validators:
 
-```dockerfile
-FROM ghcr.io/jakehigg/joshua-addons-developer-worker:0.4.1
-USER root
-RUN apt-get update && apt-get install -y --no-install-recommends <your tools> \
-    && rm -rf /var/lib/apt/lists/*
-USER 1000
-```
+1. Write a `Dockerfile` that starts at the base image of your release:
+
+   ```dockerfile
+   FROM ghcr.io/jakehigg/joshua-addons-developer-worker:0.4.1
+   USER root
+   RUN apt-get update && apt-get install -y --no-install-recommends <your tools> \
+       && rm -rf /var/lib/apt/lists/*
+   USER 1000
+   ```
+
+2. Install every tool at build time, and set each variable that names a
+   writable directory to a path in `/tmp`. Read "The run-time contract"
+   below first: it holds the rules that your image must keep.
+3. Build it with a tag of its own, such as the date:
+
+   ```
+   docker build -t ghcr.io/<you>/my-worker:2026-11-13 .
+   ```
+
+4. Push it to a registry that your cluster or your Docker host can read.
+5. Point the manager at it, as "Point the manager at the image" below says.
+   A new build takes a new tag, because the pull policy is `IfNotPresent`.
 
 ### The run-time contract
 

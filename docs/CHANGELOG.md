@@ -6,6 +6,18 @@ releases, with the images and the packaged chart, are at
 
 ## Unreleased
 
+### Added
+
+- `developer`: the base worker image holds the validators of a run: `pytest`
+  9.1.1, `yamllint` 1.38.0, `helm` 3.16.3, `kustomize` 5.5.0, and
+  `kubeconform` 0.6.7 with the schemas of Kubernetes 1.31.0. So a task can
+  validate the YAML, the chart, and the manifest that it writes. A task has
+  no route to the open web and no package cache, so a tool that is not in the
+  image is not available. `WORKER_IMAGE` stays the image of a run: the
+  compose file and the chart values name the base image of the release, and
+  your own image on it takes their place. See "The base worker image" in the
+  addon README.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull

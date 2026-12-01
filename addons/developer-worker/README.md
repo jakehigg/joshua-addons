@@ -161,6 +161,46 @@ that CLI only when the bundled CLI is missing. Node stays in the image for
 that CLI, and because the model runs the formatter and the tests of a
 JavaScript project with Bash.
 
+## The validators in the image
+
+This image is the base image of a run. It holds the validators that a task
+needs, because a task has no route to the open web and no package cache. A
+tool that is not in the image is not available: `pip install`, `npm install`,
+and `helm repo add` fail in a task. With the `packages` block on in the
+manager's `developer.yaml`, a task also reaches the registries of that block,
+and no other host.
+
+| Tool | Version | What it validates |
+|---|---|---|
+| `pytest` | 9.1.1 | The tests of a Python project. |
+| `yamllint` | 1.38.0 | The syntax and the indentation of a YAML file. |
+| `helm` | 3.16.3 | A chart, with `helm template` and `helm lint`. |
+| `kustomize` | 5.5.0 | An overlay, with `kustomize build`. |
+| `kubeconform` | 0.6.7 | A Kubernetes manifest against the schemas in the image. |
+
+`pytest` and `yamllint` are in a venv of their own, `/opt/validators`, and
+each one is on `PATH` as `/usr/local/bin/pytest` and
+`/usr/local/bin/yamllint`. A project that has its own venv keeps its own
+`pytest`: run it as `.venv/bin/pytest`, or activate the venv first.
+
+`kubeconform` downloads a schema for each resource by default, and a task
+cannot. The image holds the schemas of Kubernetes 1.31.0, and
+`KUBECONFORM_SCHEMAS` names their folder. Give that folder to
+`-schema-location`:
+
+```
+kubeconform -strict -schema-location \
+  "$KUBECONFORM_SCHEMAS/{{ .ResourceKind }}{{ .KindSuffix }}.json" manifest.yaml
+```
+
+The same limit applies to a chart and to an overlay: `helm template` needs
+the dependencies of the chart in the repository, and `kustomize build` needs
+every base in the repository. A remote dependency or a remote base fails.
+
+For another tool, build your own image on this one. "Using your own worker
+image" in [the manager README](../developer/README.md#using-your-own-worker-image)
+has the steps and the run-time contract.
+
 ## Test aid: the scripted session
 
 Not for production. When `JOSHUA_WORKER_FAKE_SESSION` is `1`, the worker
