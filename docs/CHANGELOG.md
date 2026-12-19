@@ -49,6 +49,17 @@ releases, with the images and the packaged chart, are at
   the list does not hold gets 404, as the task of another person does. The
   route only reads.
 
+- `developer`: the session of a worker holds a second tool, `read_reference`.
+  It takes one URI of the reference list of the task and returns the text of
+  that page, through `GET /worker/reference` on the manager with the task
+  token. The prompt of a task with references lists each URI with a short
+  label, and tells the model to read a page instead of writing from memory
+  what it has not read. A task with no references gets no such list. A URI
+  that the list does not hold is refused, and a page that the manager cannot
+  read does not fail the task. The worker still holds the six file tools,
+  the one MCP server `manager`, and no tool of the web: with the two tools
+  of that server, its whole tool surface is eight.
+
 - `developer`: `resume` takes `references`, a new reference list for the
   task. The new list replaces the list of the task, the brief of the new
   worker names it, and the manager drops the content of each URI that the new

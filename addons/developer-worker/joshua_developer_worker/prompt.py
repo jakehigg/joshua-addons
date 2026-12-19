@@ -94,6 +94,22 @@ def references_section(brief: dict[str, Any], paths: list[str]) -> str:
     return "\n".join(lines)
 
 
+def references_list_section(brief: dict[str, Any]) -> str:
+    """The references of the task: each URI, its label, and the tool that reads it."""
+    lines = [
+        "## References",
+        "",
+        "These pages are the references of the task. To read one page, call the tool "
+        "`mcp__manager__read_reference` with its URI. Read each page that the task "
+        "needs, and do not write from memory what you have not read.",
+        "",
+    ]
+    for reference in brief.get("references") or []:
+        label = str(reference.get("label") or "").strip()
+        lines.append(f"- `{reference['uri']}`" + (f": {label}" if label else ""))
+    return "\n".join(lines)
+
+
 def claude_md_section(text: str) -> str:
     """The ``CLAUDE.md`` text under its heading, cut at ``MAX_CLAUDE_MD`` characters."""
     body = text[:MAX_CLAUDE_MD]
@@ -127,6 +143,8 @@ def compose(
     ]
     if reference_dirs:
         parts.append(references_section(brief, reference_dirs))
+    if brief.get("references"):
+        parts.append(references_list_section(brief))
     if claude_md and claude_md.strip():
         parts.append(claude_md_section(claude_md))
     return "\n\n".join(parts) + "\n"
