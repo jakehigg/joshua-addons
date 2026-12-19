@@ -27,7 +27,7 @@ Routes:
   "waited_s"}``, or 204 when no answer came in that time.
 - ``GET /worker/reference?uri=<uri>``: the content of one reference of the
   task. 200 ``{"content", "truncated"}``. The URI must be in the reference
-  list of the task; every other URI gets 404.
+  list of the task. Every other URI gets 404.
 - ``POST /worker/log`` ``{"text"}``: add text to the session log.
 - ``PUT /worker/bundle``: store a git bundle of the commits that the push did
   not send, as the raw body. It replaces an earlier bundle of the task. 413
