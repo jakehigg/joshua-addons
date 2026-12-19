@@ -41,6 +41,21 @@ releases, with the images and the packaged chart, are at
   found`, and one that the person may not read gives `uri refused`. Neither
   one fails the task. Content longer than 50000 characters is cut.
 
+- `developer`: the brief of a worker names each reference of its task in
+  `references`, as `{"uri", "label"}`, and holds no content of a page. The
+  worker reads one page with `GET /worker/reference?uri=<uri>` on the worker
+  API, and gets `{"content", "truncated"}`. The route takes the task token of
+  the task. The reference list of the task is the whole allowlist: a URI that
+  the list does not hold gets 404, as the task of another person does. The
+  route only reads.
+
+- `developer`: `resume` takes `references`, a new reference list for the
+  task. The new list replaces the list of the task, the brief of the new
+  worker names it, and the manager drops the content of each URI that the new
+  list no longer holds. So a worker that reports a broken reference gets the
+  corrected page: correct the URI, and resume the task. A `resume` with no
+  `references` keeps the list of the task.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull
