@@ -240,6 +240,27 @@ An entry with another scheme, with no path, or with a repository that is not
 `repo` and not in `refs`, is refused. There is no scheme for a page of the
 open web. `task_status` shows `references`.
 
+### How the manager reads a reference
+
+A `wiki:` reference is one call to the `files` server of the gateway, and a
+`document:` reference one call to the `documents` server. Each call carries
+`JOSHUA_TOKEN_DEVELOPER`, the person of the task in `X-Joshua-Person`, the
+task in `X-Joshua-Conversation`, and the role `guest`. Set `GATEWAY_URL` for
+the address of the gateway (see "Environment"). Without it, a `wiki:` and a
+`document:` reference are not read. A `repo:` reference needs no call: the
+task clones that repository, so the answer tells the worker to read the file
+in the clone.
+
+The manager holds the content of each pair of a task and a URI for the life
+of the task, so one task reads one page one time. No task reads the content
+of another task.
+
+A reference that does not exist gives `uri not found: <uri>`, and one that
+the person may not read gives `uri refused: <uri>`. Neither one fails the
+task: the worker asks for a working reference with its question tool.
+Content longer than 50000 characters is cut, and the answer says that it is
+cut and names the characters of the page.
+
 ## An archived repository
 
 `develop` and `rework` refuse a task with `repo_archived` when the git host
@@ -561,6 +582,7 @@ applies before the value in the file.
 | `JOSHUA_TOKEN_DEVELOPER` | empty | The fleet token that the manager sends to channels and to core. |
 | `TASKS_URL` | empty | The address of the tasks addon, such as `http://tasks:8000`. The manager adds `/api`, which needs no bearer. Without it, `run_project` is refused. |
 | `CORE_URL` | empty | The address of joshua-ai core, such as `http://core:8000` (Compose) or `http://joshua-core:8000` (Kubernetes). A run reads `GET /v1/limits` from it, which needs no bearer. A task that ends reports its tokens to `POST /v1/usage` with `JOSHUA_TOKEN_DEVELOPER` (see "The token usage of a task"). Without it, the limits are unknown and no usage is reported. |
+| `GATEWAY_URL` | empty | The address of the joshua-ai gateway, such as `http://gateway:8000` (Compose) or `http://joshua-gateway:8000` (Kubernetes). The manager reads the content of a `wiki:` and a `document:` reference from it with `JOSHUA_TOKEN_DEVELOPER` (see "References"). Without it, those references are not read. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | empty | The Claude token of the forwarder. Without it, the forwarder answers 503. |
 | `WORKER_RUNTIME` | `stub` | `docker`, `kubernetes`, or `stub`. `stub` starts no worker and records a fake `success` report, to test the tools. |
 | `WORKER_IMAGE` | empty | The image of a run. `docker` and `kubernetes` need it. The compose file and the chart values set it to the base image of the release, which holds the validators (see "The base worker image"). Your own image, built on the base one, takes its place (see "Using your own worker image"). On Kubernetes, the chart value `worker.image` sets it. |

@@ -28,6 +28,19 @@ releases, with the images and the packaged chart, are at
   task does not clone, is refused. The database upgrades on the next start:
   it adds the `references` column on `tasks`. Nothing is dropped.
 
+- `developer`: the manager reads the content of one reference for a worker. A
+  `wiki:` reference is one call to the `files` server of the joshua-ai
+  gateway, and a `document:` reference one call to the `documents` server.
+  Each call carries `JOSHUA_TOKEN_DEVELOPER`, the person of the task, and the
+  role `guest`. Set `GATEWAY_URL` for the address of the gateway; without it,
+  those references are not read. A `repo:` reference needs no call: the
+  answer tells the worker to read the file in the clone of the task. The
+  manager holds the content of each pair of a task and a URI for the life of
+  the task, so one task reads one page one time, and no task reads the
+  content of another task. A reference that does not exist gives `uri not
+  found`, and one that the person may not read gives `uri refused`. Neither
+  one fails the task. Content longer than 50000 characters is cut.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull

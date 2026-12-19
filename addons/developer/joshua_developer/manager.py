@@ -72,7 +72,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from joshua_developer import notify, platforms, usage
+from joshua_developer import notify, platforms, references, usage
 from joshua_developer.config import DeveloperConfig, RepoPattern, Settings, repo_class
 from joshua_developer.locks import LockedError, LockManager
 from joshua_developer.log import get_logger
@@ -144,10 +144,9 @@ RESUME_ERROR_MARKS = (
 )
 # The most reference repositories of one task (refs).
 MAX_REFS = 5
-# The most references of one task (references), and the most characters of
-# the content of one reference that a worker reads.
+# The most references of one task (references). The reader of a reference
+# caps the content of one page (see ``references``).
 MAX_REFERENCES = 20
-MAX_REFERENCE_CHARS = 50_000
 # The schemes of a reference URI. There is no scheme for a page of the open web.
 REFERENCE_SCHEMES = frozenset({"wiki", "document", "repo"})
 # The bundles of commits that a worker could not push.
@@ -300,6 +299,9 @@ class Manager:
         # The tokens of the model calls of each task that runs. The Claude
         # forwarder counts them, and record_report reports them to core.
         self.usage = usage.UsageTracker()
+        # The content of the references that the workers read, one entry for
+        # each pair of a task and a URI. A task that ends drops its entries.
+        self.references = references.References(settings)
         self.runs = Runs(self)
         self.workspaces = Workspaces(settings.work_dir, store, settings.config.work.keep_failed)
 
@@ -1120,6 +1122,7 @@ class Manager:
         if event is not None:
             event.set()
         self._log_full.discard(task_id)
+        self.references.clear(task_id)
         logger.info({"message": "task ended", "task_id": task_id, "status": fields["status"]})
         await self._report_usage(task_id)
         full = self.store.get_task_full(task_id)
