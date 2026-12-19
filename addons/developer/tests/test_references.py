@@ -601,3 +601,46 @@ async def test_the_resume_tool_takes_a_reference_list(
     assert "it replaces the list of the task" in " ".join((tool.description or "").split())
     assert resumed["status"] == "dispatched"
     assert status["references"] == [CORRECTED]
+
+
+# --- the whole way, from the stored list to the content of a page ---------
+
+
+async def test_a_reference_list_works_from_the_task_row_to_the_worker(
+    manager: Manager, gateway: FakeGateway
+) -> None:
+    """One task with two references: the row, the brief, the route, and the entry."""
+    plan = "The plan has two panels."
+    task_id, token = await dispatched(manager, references=[WIKI, DOCUMENT])
+    assert manager.store.get_task(task_id)["references"] == [WIKI, DOCUMENT]  # type: ignore[index]
+
+    # The brief names each URI, and holds the content of neither page.
+    brief = brief_of(manager, task_id)
+    assert [entry["uri"] for entry in brief["references"]] == [WIKI, DOCUMENT]
+    assert PAGE not in json.dumps(brief)
+    assert plan not in json.dumps(brief)
+    assert gateway.calls == []
+
+    # The worker reads each page of the list through the route.
+    wiki_page = await read_reference(manager, token, uri=WIKI)
+    assert wiki_page.status_code == 200
+    assert wiki_page.json() == {"content": PAGE, "truncated": False}
+    gateway.text = plan
+    document = await read_reference(manager, token, uri=DOCUMENT)
+    assert document.json() == {"content": plan, "truncated": False}
+    assert [(call["tool"], call["arguments"]["path"]) for call in gateway.calls] == [
+        ("read_file", "wiki/projects/panel-layout.md"),
+        ("read_document", "documents/jake/panel-plan.md"),
+    ]
+
+    # A URI that the task does not name is not found: the code is 404 not_found.
+    unlisted = await read_reference(manager, token, uri=CORRECTED)
+    assert unlisted.status_code == 404
+    assert unlisted.json() == {"error": "not_found"}
+
+    # A second call of one URI comes from the entry of the task, with no
+    # second call of the gateway.
+    gateway.text = "A page that changed."
+    again = await read_reference(manager, token, uri=WIKI)
+    assert again.json() == {"content": PAGE, "truncated": False}
+    assert len(gateway.calls) == 2
