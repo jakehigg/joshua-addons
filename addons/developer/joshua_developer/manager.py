@@ -144,6 +144,12 @@ RESUME_ERROR_MARKS = (
 )
 # The most reference repositories of one task (refs).
 MAX_REFS = 5
+# The most references of one task (references), and the most characters of
+# the content of one reference that a worker reads.
+MAX_REFERENCES = 20
+MAX_REFERENCE_CHARS = 50_000
+# The schemes of a reference URI. There is no scheme for a page of the open web.
+REFERENCE_SCHEMES = frozenset({"wiki", "document", "repo"})
 # The bundles of commits that a worker could not push.
 BUNDLE_DIR = "bundles"
 MAX_BUNDLE = 100 * 1024 * 1024
@@ -496,6 +502,7 @@ class Manager:
         persona: str | None = None,
         notify_to: str | None = None,
         refs: list[str] | None = None,
+        references: list[str] | None = None,
         workspace: str | None = None,
         **run_link: Any,
     ) -> dict[str, Any]:
@@ -520,6 +527,9 @@ class Manager:
         checked = self._admit_refs(person, admitted[0], refs)
         if isinstance(checked, dict):
             return checked
+        named = self._admit_references(person, [admitted[0], *checked], references)
+        if isinstance(named, dict):
+            return named
         refused = self._admit_classes(person, admitted[0], checked)
         if refused is not None:
             return refused
@@ -531,6 +541,7 @@ class Manager:
             person=person,
             task_type="develop",
             refs=checked or None,
+            references=named or None,
             workspace=workspace,
             **run_link,
             repo=admitted[0],
@@ -552,6 +563,7 @@ class Manager:
         notify_to: str | None = None,
         branch: str | None = None,
         refs: list[str] | None = None,
+        references: list[str] | None = None,
         workspace: str | None = None,
         **run_link: Any,
     ) -> dict[str, Any]:
@@ -580,6 +592,9 @@ class Manager:
         checked = self._admit_refs(person, normalized, refs)
         if isinstance(checked, dict):
             return checked
+        named = self._admit_references(person, [normalized, *checked], references)
+        if isinstance(named, dict):
+            return named
         refused = await self._refuse_archived(person, [normalized])
         if refused is not None:
             return refused
@@ -607,6 +622,7 @@ class Manager:
                 instructions=feedback,
                 branch_name=branch_name,
                 refs=checked or None,
+                references=named or None,
                 workspace=workspace,
                 **run_link,
             )
@@ -634,6 +650,7 @@ class Manager:
             branch_name=found.source_branch,
             base_branch=found.base_branch,
             refs=checked or None,
+            references=named or None,
             workspace=workspace,
             **run_link,
         )
@@ -665,6 +682,77 @@ class Manager:
                 return rejected("invalid_arguments", f"refs: {ref} is named twice")
             refs.append(ref)
         return refs
+
+    def _admit_references(
+        self, person: str, repos: list[str], raw_references: list[str] | None
+    ) -> list[str] | dict[str, Any]:
+        """Check the references of a task. Returns them normalized, or a rejection.
+
+        A reference names a page. The worker reads the page when it needs it,
+        so the content of the page is not in the brief. Each entry is one URI:
+
+        * ``wiki:<path>``, a page under the wiki, such as
+          ``wiki:wiki/projects/panel-layout.md``.
+        * ``document:<path>``, a document, such as
+          ``document:documents/jake/panel-plan.md``. A document can be an HTML
+          artifact, so a user interface mockup is a document.
+        * ``repo:<host>/<owner>/<name>:<path>``, one file of a repository that
+          the task clones. ``repos`` holds the repositories of the task: the
+          task repository and the reference repositories (``refs``).
+
+        A URI with another scheme, with no path, or with a repository outside
+        ``repos``, is refused.
+        """
+        if not raw_references:
+            return []
+        if len(raw_references) > MAX_REFERENCES:
+            return rejected(
+                "invalid_arguments", f"references holds at most {MAX_REFERENCES} entries"
+            )
+        references: list[str] = []
+        for raw in raw_references:
+            entry = (raw or "").strip()
+            scheme, _, rest = entry.partition(":")
+            if scheme not in REFERENCE_SCHEMES:
+                return rejected(
+                    "invalid_arguments",
+                    f"references: {entry!r} is not a reference; each entry starts with "
+                    "one of the schemes wiki:, document:, and repo:",
+                )
+            if scheme == "repo":
+                checked = self._admit_reference_repo(person, repos, entry, rest)
+                if isinstance(checked, dict):
+                    return checked
+                references.append(checked)
+                continue
+            if not rest.strip():
+                return rejected("invalid_arguments", f"references: {entry!r} names no path")
+            references.append(entry)
+        return references
+
+    def _admit_reference_repo(
+        self, person: str, repos: list[str], entry: str, rest: str
+    ) -> str | dict[str, Any]:
+        """Check one ``repo:<host>/<owner>/<name>:<path>`` reference.
+
+        Returns the entry with the repository normalized, or a rejection. The
+        repository passes the checks of a reference repository, and the task
+        clones it already: it is the task repository, or one of ``refs``.
+        """
+        raw_repo, colon, path = rest.rpartition(":")
+        if not colon or not path.strip():
+            return rejected("invalid_arguments", f"references: {entry!r} names no path")
+        admitted = self._admit(person, raw_repo)
+        if isinstance(admitted, dict):
+            return {**admitted, "message": f"references: {admitted['message']}"}
+        repo = admitted[0]
+        if repo not in repos:
+            return rejected(
+                "invalid_arguments",
+                f"references: the repository {repo} is not the task repository and not "
+                "in refs; a repo reference reads a file of a repository that the task clones",
+            )
+        return f"repo:{repo}:{path}"
 
     def _admit_classes(self, person: str, repo: str, refs: list[str]) -> dict[str, Any] | None:
         """Refuse a task that holds a writable public repository and an internal one.

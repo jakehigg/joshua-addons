@@ -137,6 +137,7 @@ async def develop(
     persona: str | None = None,
     notify: str | None = None,
     refs: list[str] | None = None,
+    references: list[str] | None = None,
 ) -> dict:
     """Start a coding task on a repository. Returns task_id, persona, and status at once.
 
@@ -150,12 +151,19 @@ async def develop(
     person's setting. refs is a list of up to 5 other repositories, in the
     same form as repo, that the worker can read: each one is cloned read-only
     next to the checkout, on its default branch, so the worker can port or
-    copy code from it. The worker pushes only to repo. The task ends at the
-    pushed branch: it opens no pull request, so you write the pull request
-    text from the report and open it yourself. A call is rejected when
+    copy code from it. The worker pushes only to repo. references is a list of
+    up to 20 pages that the task can read, each one as a URI: wiki:<path> is a
+    page of the wiki, document:<path> is a document (an HTML artifact too, so
+    a user interface mockup goes here), and repo:<host>/<owner>/<name>:<path>
+    is one file of repo or of a repository in refs. The worker reads a
+    reference when it needs it, so name the page in references and keep its
+    content out of brief. The task ends at the pushed branch: it opens no
+    pull request, so you write the pull request text from the report and open
+    it yourself. A call is rejected when
     the repository, or one in refs, is not in the person's list, when its git
-    host has no platform or no token, when too many tasks run, or when
-    another task works on the same branch.
+    host has no platform or no token, when a reference has an unknown scheme or
+    no path, when too many tasks run, or when another task works on the same
+    branch.
     """
     person = _person(ctx)
     workspace = origin_of(ctx)
@@ -168,6 +176,7 @@ async def develop(
         persona=persona,
         notify_to=notify,
         refs=refs,
+        references=references,
         workspace=workspace,
     )
     return _linked(result, workspace)
@@ -183,12 +192,15 @@ async def rework(
     persona: str | None = None,
     notify: str | None = None,
     refs: list[str] | None = None,
+    references: list[str] | None = None,
 ) -> dict:
     """Start a task that applies review feedback to a pull request, on its source branch.
 
     pr is the pull request number or its URL. The git host names the source
     branch. feedback is the change the review asks for. A plain git host has
-    no pull requests: give branch there, and not pr. The other arguments are
+    no pull requests: give branch there, and not pr. references names the
+    pages of the task, as for develop: the worker reads one when it needs it,
+    so the content of a reference is not in the brief. The other arguments are
     the same as for develop. One task at a time works on one pull request.
     """
     person = _person(ctx)
@@ -202,6 +214,7 @@ async def rework(
         notify_to=notify,
         branch=branch,
         refs=refs,
+        references=references,
         workspace=workspace,
     )
     return _linked(result, workspace)

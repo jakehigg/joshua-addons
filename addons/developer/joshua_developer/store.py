@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     asked_at TEXT,
     paused_s INTEGER NOT NULL DEFAULT 0,
     last_wait_s INTEGER,
-    refs TEXT
+    refs TEXT,
+    "references" TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_person_created ON tasks(person, created_at);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
@@ -109,6 +110,7 @@ STATUS_COLUMNS = (
     "branch_name",
     "base_branch",
     "refs",
+    "references",
     "persona",
     "status",
     "pr_url",
@@ -194,6 +196,7 @@ ADDED_COLUMNS = {
     "diff_summary": "TEXT",
     "history": "TEXT",
     "refs": "TEXT",
+    "references": "TEXT",
     "asked_at": "TEXT",
     "paused_s": "INTEGER NOT NULL DEFAULT 0",
     "last_wait_s": "INTEGER",
@@ -217,7 +220,7 @@ ALLOWED_RUN_FIELDS = frozenset(
 )
 
 # The columns that hold JSON.
-JSON_COLUMNS = ("report", "findings", "history", "refs")
+JSON_COLUMNS = ("report", "findings", "history", "refs", "references")
 
 # The session log stops at this size. More text is dropped.
 MAX_SESSION_LOG_BYTES = 1024 * 1024
@@ -259,6 +262,11 @@ def build_update_sql(task_id: str, fields: dict[str, Any]) -> tuple[str, list[An
     return f"UPDATE tasks SET {', '.join(clauses)} WHERE task_id = ?", params
 
 
+def _columns(names: Iterable[str]) -> str:
+    """``names`` for a SELECT, each one quoted: ``references`` is an SQL keyword."""
+    return ", ".join(f'"{name}"' for name in names)
+
+
 def _row(row: sqlite3.Row | None, columns: Iterable[str] | None = None) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -297,7 +305,7 @@ class TaskStore:
             have = {row[1] for row in self._conn.execute("PRAGMA table_info(tasks)")}
             for name, kind in ADDED_COLUMNS.items():
                 if name not in have:
-                    self._conn.execute(f"ALTER TABLE tasks ADD COLUMN {name} {kind}")
+                    self._conn.execute(f'ALTER TABLE tasks ADD COLUMN "{name}" {kind}')
 
     def close(self) -> None:
         with self._lock:
@@ -327,6 +335,7 @@ class TaskStore:
         notify: str | None = None,
         worker_token: str | None = None,
         refs: list[str] | None = None,
+        references: list[str] | None = None,
         workspace: str | None = None,
         run_id: str | None = None,
         tasks_task_id: str | None = None,
@@ -339,8 +348,11 @@ class TaskStore:
             INSERT INTO tasks (
                 task_id, person, task_type, repo, scope, persona, status, brief,
                 instructions, branch_name, base_branch, pr_number, pr_url, notify, created_at,
-                worker_token, refs, workspace, run_id, tasks_task_id, tasks_task_number
-            ) VALUES (?, ?, ?, ?, ?, ?, 'dispatched', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                worker_token, refs, "references", workspace, run_id, tasks_task_id,
+                tasks_task_number
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, 'dispatched', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )
             """,
             (
                 task_id,
@@ -359,6 +371,7 @@ class TaskStore:
                 now_iso(),
                 worker_token,
                 json.dumps(refs) if refs else None,
+                json.dumps(references) if references else None,
                 workspace,
                 run_id,
                 tasks_task_id,
@@ -369,7 +382,7 @@ class TaskStore:
     def get_task(self, task_id: str) -> dict[str, Any] | None:
         """The status fields of one task."""
         cursor = self._execute(
-            f"SELECT {', '.join(STATUS_COLUMNS)} FROM tasks WHERE task_id = ?", (task_id,)
+            f"SELECT {_columns(STATUS_COLUMNS)} FROM tasks WHERE task_id = ?", (task_id,)
         )
         return _row(cursor.fetchone())
 
@@ -384,7 +397,7 @@ class TaskStore:
 
     def list_tasks(self, person: str | None, limit: int = 10) -> list[dict[str, Any]]:
         """The newest tasks first. ``person`` None lists the tasks of every person."""
-        columns = ", ".join(STATUS_COLUMNS)
+        columns = _columns(STATUS_COLUMNS)
         if person is None:
             cursor = self._execute(
                 f"SELECT {columns} FROM tasks ORDER BY created_at DESC, rowid DESC LIMIT ?",
@@ -401,7 +414,7 @@ class TaskStore:
     def list_active_tasks(self) -> list[dict[str, Any]]:
         """The tasks in ``dispatched`` or ``running``, oldest first."""
         cursor = self._execute(
-            f"SELECT {', '.join(STATUS_COLUMNS)} FROM tasks "
+            f"SELECT {_columns(STATUS_COLUMNS)} FROM tasks "
             "WHERE status IN ('dispatched', 'running') ORDER BY created_at, rowid"
         )
         return [row for row in (_row(r) for r in cursor.fetchall()) if row is not None]

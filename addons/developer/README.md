@@ -36,8 +36,8 @@ pushes one branch, sends one report, and stops.
 
 | Tool | What it does |
 |---|---|
-| `develop(repo, brief, base_branch?, branch?, persona?, notify?, refs?)` | Starts a task. Returns `task_id`, `persona`, and `status` at once. `refs` is a list of up to 5 reference repositories that the worker can read (see [Reference repositories](#reference-repositories)). |
-| `rework(repo, feedback, pr?, branch?, persona?, notify?, refs?)` | Starts a task on the source branch of a pull request. `pr` is a number or a URL. On a `git` host, give `branch` and not `pr`. `refs` is the same as for `develop`. |
+| `develop(repo, brief, base_branch?, branch?, persona?, notify?, refs?, references?)` | Starts a task. Returns `task_id`, `persona`, and `status` at once. `refs` is a list of up to 5 reference repositories that the worker can read (see [Reference repositories](#reference-repositories)). `references` is a list of up to 20 pages of the task (see [References](#references)). |
+| `rework(repo, feedback, pr?, branch?, persona?, notify?, refs?, references?)` | Starts a task on the source branch of a pull request. `pr` is a number or a URL. On a `git` host, give `branch` and not `pr`. `refs` and `references` are the same as for `develop`. |
 | `answer(task_id, text)` | Gives a waiting worker the answer to its question. On a task that stopped `blocked` or `timed_out` after a push, starts a new worker that continues on the branch. |
 | `resume(task_id, note?, persona?)` | Starts one new worker for a task that ran out of turns or out of time. The worker continues from the checkout in the work directory of the task (see [Resuming a task that ran out](#resuming-a-task-that-ran-out)). |
 | `task_status(task_id)` | The status, the branch, the base branch, the diff summary, the scan result, the cost, the summary, the open question, the resumes, and `resumable`. `pr_url` and `pr_number` name the pull request that a `rework` works on; a `develop` task has none. |
@@ -222,6 +222,23 @@ in the same form as `repo`, at most 5.
 The read-only clone is a guard, not a boundary: the git token of a host can
 still write where the host lets it. Give a reference repository on a host
 whose token can only read when that matters.
+
+## References
+
+A brief names a page, and does not hold the text of the page. Give the pages
+in `references` on `develop` or `rework`, at most 20. Each entry is one URI:
+
+- `wiki:<path>`, a page of the wiki, such as
+  `wiki:wiki/projects/panel-layout.md`.
+- `document:<path>`, a document, such as
+  `document:documents/jake/panel-plan.md`. A document can be an HTML
+  artifact, so a user interface mockup goes here too.
+- `repo:<host>/<owner>/<name>:<path>`, one file of a repository that the task
+  clones: the task repository, or one in `refs`.
+
+An entry with another scheme, with no path, or with a repository that is not
+`repo` and not in `refs`, is refused. There is no scheme for a page of the
+open web. `task_status` shows `references`.
 
 ## An archived repository
 

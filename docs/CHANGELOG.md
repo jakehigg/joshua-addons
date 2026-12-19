@@ -18,6 +18,16 @@ releases, with the images and the packaged chart, are at
   your own image on it takes their place. See "The base worker image" in the
   addon README.
 
+- `developer`: `develop` and `rework` take `references`, a list of up to 20
+  pages for one task. Each entry is one URI: `wiki:<path>` is a page of the
+  wiki, `document:<path>` is a document, and
+  `repo:<host>/<owner>/<name>:<path>` is one file of the task repository or
+  of a repository in `refs`. So a brief names a page, and does not hold the
+  text of the page. The list is on the task row, and `task_status` shows it.
+  An entry with another scheme, with no path, or with a repository that the
+  task does not clone, is refused. The database upgrades on the next start:
+  it adds the `references` column on `tasks`. Nothing is dropped.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull
