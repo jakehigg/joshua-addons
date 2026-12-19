@@ -36,8 +36,15 @@ def add(store: TaskStore, task_id: str, person: str = "alex", **extra) -> None:
 
 def test_build_update_sql() -> None:
     sql, params = build_update_sql("task-1", {"status": "success", "pr_number": 9})
-    assert sql == "UPDATE tasks SET status = ?, pr_number = ? WHERE task_id = ?"
+    assert sql == 'UPDATE tasks SET "status" = ?, "pr_number" = ? WHERE task_id = ?'
     assert params == ["success", 9, "task-1"]
+
+
+def test_update_task_writes_a_new_reference_list(store: TaskStore) -> None:
+    add(store, "task-1", references=["wiki:wiki/a.md"])
+    store.update_task("task-1", references=["wiki:wiki/b.md"])
+    task = store.get_task("task-1")
+    assert task is not None and task["references"] == ["wiki:wiki/b.md"]
 
 
 def test_build_update_sql_serializes_a_report() -> None:

@@ -118,6 +118,9 @@ class FakeManager:
     polls: int = 0
     unauthorized: int = 0
     ask_reply: dict[str, Any] = field(default_factory=lambda: {"asked": True, "sent": True})
+    # The content of each reference of the task, by URI, and the URIs the worker read.
+    references: dict[str, str] = field(default_factory=dict)
+    reads: list[str] = field(default_factory=list)
     # The bundles the worker stored, and the bundle that GET /worker/bundle serves.
     bundles: list[bytes] = field(default_factory=list)
     bundle_status: int = 200
@@ -179,6 +182,16 @@ class FakeManager:
             self.stops += 1
             return JSONResponse({"paused_s": 0})
 
+        async def reference(request: Request) -> Response:
+            if (refused := self._check(request)) is not None:
+                return refused
+            uri = request.query_params.get("uri") or ""
+            self.reads.append(uri)
+            if uri not in self.references:
+                return JSONResponse({"error": "not_found"}, status_code=404)
+            content = self.references[uri]
+            return JSONResponse({"content": content, "truncated": False})
+
         async def log(request: Request) -> Response:
             if (refused := self._check(request)) is not None:
                 return refused
@@ -211,6 +224,7 @@ class FakeManager:
                 Route("/worker/ask", ask, methods=["POST"]),
                 Route("/worker/ask/stop", stop_ask, methods=["POST"]),
                 Route("/worker/answer", answer, methods=["GET"]),
+                Route("/worker/reference", reference, methods=["GET"]),
                 Route("/worker/log", log, methods=["POST"]),
             ]
         )

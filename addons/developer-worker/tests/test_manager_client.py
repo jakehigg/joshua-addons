@@ -86,6 +86,38 @@ async def test_ask_raises_task_ended_on_409(manager: FakeManager) -> None:
     await client.aclose()
 
 
+async def test_read_reference_returns_the_content_of_one_page(manager: FakeManager) -> None:
+    manager.references = {"wiki:wiki/projects/panel-layout.md": "# Panel layout"}
+    client = manager.client()
+    assert await client.read_reference("wiki:wiki/projects/panel-layout.md") == "# Panel layout"
+    assert manager.reads == ["wiki:wiki/projects/panel-layout.md"]
+    await client.aclose()
+
+
+async def test_read_reference_of_a_uri_the_task_does_not_name_is_not_found(
+    manager: FakeManager,
+) -> None:
+    client = manager.client()
+    with pytest.raises(ManagerError) as info:
+        await client.read_reference("wiki:wiki/other.md")
+    assert (info.value.status, info.value.reason) == (404, "not_found")
+    await client.aclose()
+
+
+async def test_read_reference_refuses_a_reply_without_content() -> None:
+    client = ManagerClient(
+        MANAGER_URL,
+        TASK_ID,
+        TASK_TOKEN,
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"truncated": False})),
+        backoff_s=0,
+    )
+    with pytest.raises(ManagerError) as info:
+        await client.read_reference("wiki:wiki/a.md")
+    assert info.value.reason == "bad_reference"
+    await client.aclose()
+
+
 async def test_stop_ask_returns_the_paused_seconds(manager: FakeManager) -> None:
     client = manager.client()
     assert await client.stop_ask() == 0

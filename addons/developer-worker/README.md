@@ -48,10 +48,19 @@ directory has no compose file and no `values.yaml`.
    it to the prompt. It loads no other file from the checkout: no settings,
    no hooks, and no MCP config.
 4. It runs one Claude Code session with the tools Read, Edit, Write, Bash,
-   Glob, and Grep, and one in-process MCP tool, `ask`. `ask` sends a
+   Glob, and Grep, and two in-process MCP tools on the one server `manager`:
+   `ask` and `read_reference`. `ask` sends a
    question to the person's chat through the manager and waits for the
    answer. When the manager says nobody gets the question, `ask` returns at
-   once and tells the model to set `blocked`. The session never gets WebSearch or WebFetch.
+   once and tells the model to set `blocked`. `read_reference` takes one URI
+   and returns the text of that page, from `GET /worker/reference` on the
+   manager with the task token. The brief names each reference of the task
+   in `references`, and the prompt lists the URIs with a short label of
+   each one. A URI that the list does not hold is refused, and the tool
+   tells the model to take a URI of the list. A page that the manager
+   cannot read does not fail the task: the tool tells the model to go on and
+   to name the page in its result.
+   The session never gets WebSearch or WebFetch.
    The worker checks its own options twice before the session: another tool,
    another MCP server, another MCP config, or a setting from the checkout
    stops the session before it starts.
