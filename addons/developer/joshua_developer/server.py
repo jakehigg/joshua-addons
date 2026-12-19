@@ -137,6 +137,7 @@ async def develop(
     persona: str | None = None,
     notify: str | None = None,
     refs: list[str] | None = None,
+    references: list[str] | None = None,
 ) -> dict:
     """Start a coding task on a repository. Returns task_id, persona, and status at once.
 
@@ -150,12 +151,19 @@ async def develop(
     person's setting. refs is a list of up to 5 other repositories, in the
     same form as repo, that the worker can read: each one is cloned read-only
     next to the checkout, on its default branch, so the worker can port or
-    copy code from it. The worker pushes only to repo. The task ends at the
-    pushed branch: it opens no pull request, so you write the pull request
-    text from the report and open it yourself. A call is rejected when
+    copy code from it. The worker pushes only to repo. references is a list of
+    up to 20 pages that the task can read, each one as a URI: wiki:<path> is a
+    page of the wiki, document:<path> is a document (an HTML artifact too, so
+    a user interface mockup goes here), and repo:<host>/<owner>/<name>:<path>
+    is one file of repo or of a repository in refs. The worker reads a
+    reference when it needs it, so name the page in references and keep its
+    content out of brief. The task ends at the pushed branch: it opens no
+    pull request, so you write the pull request text from the report and open
+    it yourself. A call is rejected when
     the repository, or one in refs, is not in the person's list, when its git
-    host has no platform or no token, when too many tasks run, or when
-    another task works on the same branch.
+    host has no platform or no token, when a reference has an unknown scheme or
+    no path, when too many tasks run, or when another task works on the same
+    branch.
     """
     person = _person(ctx)
     workspace = origin_of(ctx)
@@ -168,6 +176,7 @@ async def develop(
         persona=persona,
         notify_to=notify,
         refs=refs,
+        references=references,
         workspace=workspace,
     )
     return _linked(result, workspace)
@@ -183,12 +192,15 @@ async def rework(
     persona: str | None = None,
     notify: str | None = None,
     refs: list[str] | None = None,
+    references: list[str] | None = None,
 ) -> dict:
     """Start a task that applies review feedback to a pull request, on its source branch.
 
     pr is the pull request number or its URL. The git host names the source
     branch. feedback is the change the review asks for. A plain git host has
-    no pull requests: give branch there, and not pr. The other arguments are
+    no pull requests: give branch there, and not pr. references names the
+    pages of the task, as for develop: the worker reads one when it needs it,
+    so the content of a reference is not in the brief. The other arguments are
     the same as for develop. One task at a time works on one pull request.
     """
     person = _person(ctx)
@@ -202,6 +214,7 @@ async def rework(
         notify_to=notify,
         branch=branch,
         refs=refs,
+        references=references,
         workspace=workspace,
     )
     return _linked(result, workspace)
@@ -317,7 +330,11 @@ async def answer(task_id: str, text: str, ctx: Context) -> dict:
 
 @mcp.tool()
 async def resume(
-    task_id: str, ctx: Context, note: str | None = None, persona: str | None = None
+    task_id: str,
+    ctx: Context,
+    note: str | None = None,
+    persona: str | None = None,
+    references: list[str] | None = None,
 ) -> dict:
     """Start one new worker for a task that ran out of turns or out of time.
 
@@ -328,7 +345,11 @@ async def resume(
     direction for this worker, such as what to leave out; without it, the
     worker gets the brief and the report of the worker before it only.
     persona is a name from list_personas, for a worker with another model;
-    without it, the persona of the task. task_status shows resumable true
+    without it, the persona of the task. references is a new reference list,
+    in the form that develop takes: it replaces the list of the task, and the
+    brief of the new worker names it. Give it when a worker reports a
+    reference that it cannot read, with the URI corrected. Without it, the
+    task keeps its list. task_status shows resumable true
     when a task takes this call. A call is rejected when the task did not
     fail or time out, when it ended for another cause than the turn limit,
     the session timeout, or a worker that is gone, when its work directory
@@ -338,7 +359,9 @@ async def resume(
     """
     person = _person(ctx)
     task = _own_task(Caller(person=person), task_id)
-    return await _get_manager().resume(person, task, note=note, persona=persona)
+    return await _get_manager().resume(
+        person, task, note=note, persona=persona, references=references
+    )
 
 
 @mcp.tool()

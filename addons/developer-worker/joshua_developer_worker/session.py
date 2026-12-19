@@ -1,10 +1,10 @@
 """The Claude Code session of the worker. The one module that imports the SDK.
 
 The session gets the file tools and Bash, and one MCP server: ``manager``,
-in-process, with the one tool ``ask``. It loads no settings from the
-checkout (``setting_sources=[]``) and no MCP config but its own. It never
-holds WebSearch or WebFetch. ``check_options`` refuses options with another
-tool, another MCP server, or settings from the checkout.
+in-process, with the two tools ``ask`` and ``read_reference``. It loads no
+settings from the checkout (``setting_sources=[]``) and no MCP config but its
+own. It never holds WebSearch or WebFetch. ``check_options`` refuses options
+with another tool, another MCP server, or settings from the checkout.
 
 The session runs on a ``Clock``. A watchdog interrupts the session when the
 clock has no time left. The clock pauses while ``ask`` waits for an answer.
@@ -59,6 +59,9 @@ logger = get_logger("joshua_developer_worker.session")
 BASE_TOOLS = ("Read", "Edit", "Write", "Bash", "Glob", "Grep")
 ASK_SERVER = "manager"
 ASK_TOOL = f"mcp__{ASK_SERVER}__ask"
+READ_REFERENCE_TOOL = f"mcp__{ASK_SERVER}__read_reference"
+# The two tools of the ``manager`` server, and the whole MCP surface of the session.
+MANAGER_TOOLS = (ASK_TOOL, READ_REFERENCE_TOOL)
 FORBIDDEN_TOOLS = frozenset({"WebSearch", "WebFetch"})
 RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -78,6 +81,18 @@ NOBODY = (
 ASK_DESCRIPTION = (
     "Ask the person's assistant one clear question, for a fact that is not in the "
     "repository. The answer can take minutes."
+)
+READ_REFERENCE_DESCRIPTION = (
+    "Read one reference page of this task. Give one URI of the reference list in your instructions."
+)
+NO_URI = "Give one URI of the reference list in your instructions."
+NOT_LISTED = (
+    "This URI is not a reference of this task. Call the tool with one URI of the "
+    "reference list in your instructions."
+)
+REFERENCE_NOT_READ = (
+    "The reference could not be read. Do the parts of the task that do not need it, "
+    "and say in your result which page you need."
 )
 DEFAULT_ASK_WAIT_S = 7200.0
 LOG_FLUSH_S = 30.0
@@ -244,26 +259,66 @@ class Asker:
         return _text(answer)
 
 
-def ask_server(asker: Asker) -> McpSdkServerConfig:
-    """The in-process MCP server ``manager`` with its one tool, ``ask``."""
+class ReferenceReader:
+    """The handler of the ``read_reference`` tool: one page of the task.
+
+    The manager holds the reference list of the task and the content of each
+    page, so the tool sends one URI and gets the text. A URI that the list
+    does not hold gets 404, and the model reads which URIs it has in its
+    instructions. The task clock runs while the tool reads: a read is short.
+    """
+
+    def __init__(self, client: ManagerClient) -> None:
+        self.client = client
+        self.reads = 0
+
+    async def __call__(self, args: dict[str, Any]) -> dict[str, Any]:
+        uri = str(args.get("uri") or "").strip()
+        if not uri:
+            return _text(NO_URI, is_error=True)
+        self.reads += 1
+        logger.info(
+            {"message": "read reference", "task_id": self.client.task_id, "count": self.reads}
+        )
+        try:
+            content = await self.client.read_reference(uri)
+        except TaskEnded:
+            return _text("The task ended. Stop now.", is_error=True)
+        except ManagerError as exc:
+            if exc.status == 404:
+                return _text(NOT_LISTED, is_error=True)
+            return _text(REFERENCE_NOT_READ, is_error=True)
+        except httpx.HTTPError:
+            return _text(REFERENCE_NOT_READ, is_error=True)
+        return _text(content)
+
+
+def ask_server(asker: Asker, reader: ReferenceReader) -> McpSdkServerConfig:
+    """The in-process MCP server ``manager`` with its two tools, ``ask`` and ``read_reference``."""
     ask_tool = tool("ask", ASK_DESCRIPTION, {"question": str})(asker)
-    return create_sdk_mcp_server(name=ASK_SERVER, tools=[ask_tool])
+    reference_tool = tool("read_reference", READ_REFERENCE_DESCRIPTION, {"uri": str})(reader)
+    return create_sdk_mcp_server(name=ASK_SERVER, tools=[ask_tool, reference_tool])
 
 
 def check_options(options: ClaudeAgentOptions) -> None:
     """Refuse options that widen the session.
 
-    The session holds the tools of ``BASE_TOOLS``, the ask tool, and the one
-    MCP server ``manager``. It takes no tool of the web, no other MCP server
-    or MCP config, and no settings from the checkout.
+    The session holds the tools of ``BASE_TOOLS``, the two tools of
+    ``MANAGER_TOOLS``, and the one MCP server ``manager``. It takes no tool
+    of the web, no other MCP server or MCP config, and no settings from the
+    checkout.
     """
     tools = set(options.tools or []) | set(options.allowed_tools)
     if tools & FORBIDDEN_TOOLS:
         raise AssertionError(f"the worker may not hold {sorted(tools & FORBIDDEN_TOOLS)}")
     if not isinstance(options.tools, list) or set(options.tools) - set(BASE_TOOLS):
         raise AssertionError("the worker holds only the file tools and Bash")
-    if tools - {*BASE_TOOLS, ASK_TOOL}:
-        raise AssertionError(f"the worker allows only the file tools, Bash, and {ASK_TOOL}")
+    if tools - {*BASE_TOOLS, *MANAGER_TOOLS}:
+        raise AssertionError(
+            f"the worker allows only the file tools, Bash, and {', '.join(MANAGER_TOOLS)}"
+        )
+    if tools & set(MANAGER_TOOLS) != set(MANAGER_TOOLS):
+        raise AssertionError(f"the worker holds the two tools of {ASK_SERVER}")
     if not isinstance(options.mcp_servers, dict) or set(options.mcp_servers) != {ASK_SERVER}:
         raise AssertionError(f"the worker holds one MCP server, {ASK_SERVER}")
     if options.strict_mcp_config is not True:
@@ -293,7 +348,7 @@ def build_options(
         "system_prompt": system_prompt,
         "cwd": str(cwd),
         "tools": list(BASE_TOOLS),
-        "allowed_tools": [*BASE_TOOLS, ASK_TOOL],
+        "allowed_tools": [*BASE_TOOLS, *MANAGER_TOOLS],
         "disallowed_tools": sorted(FORBIDDEN_TOOLS),
         "mcp_servers": {ASK_SERVER: ask_server},
         "strict_mcp_config": True,

@@ -36,10 +36,10 @@ pushes one branch, sends one report, and stops.
 
 | Tool | What it does |
 |---|---|
-| `develop(repo, brief, base_branch?, branch?, persona?, notify?, refs?)` | Starts a task. Returns `task_id`, `persona`, and `status` at once. `refs` is a list of up to 5 reference repositories that the worker can read (see [Reference repositories](#reference-repositories)). |
-| `rework(repo, feedback, pr?, branch?, persona?, notify?, refs?)` | Starts a task on the source branch of a pull request. `pr` is a number or a URL. On a `git` host, give `branch` and not `pr`. `refs` is the same as for `develop`. |
+| `develop(repo, brief, base_branch?, branch?, persona?, notify?, refs?, references?)` | Starts a task. Returns `task_id`, `persona`, and `status` at once. `refs` is a list of up to 5 reference repositories that the worker can read (see [Reference repositories](#reference-repositories)). `references` is a list of up to 20 pages of the task (see [References](#references)). |
+| `rework(repo, feedback, pr?, branch?, persona?, notify?, refs?, references?)` | Starts a task on the source branch of a pull request. `pr` is a number or a URL. On a `git` host, give `branch` and not `pr`. `refs` and `references` are the same as for `develop`. |
 | `answer(task_id, text)` | Gives a waiting worker the answer to its question. On a task that stopped `blocked` or `timed_out` after a push, starts a new worker that continues on the branch. |
-| `resume(task_id, note?, persona?)` | Starts one new worker for a task that ran out of turns or out of time. The worker continues from the checkout in the work directory of the task (see [Resuming a task that ran out](#resuming-a-task-that-ran-out)). |
+| `resume(task_id, note?, persona?, references?)` | Starts one new worker for a task that ran out of turns or out of time. The worker continues from the checkout in the work directory of the task (see [Resuming a task that ran out](#resuming-a-task-that-ran-out)). `references` is a new reference list for the task (see [References](#references)). |
 | `task_status(task_id)` | The status, the branch, the base branch, the diff summary, the scan result, the cost, the summary, the open question, the resumes, and `resumable`. `pr_url` and `pr_number` name the pull request that a `rework` works on; a `develop` task has none. |
 | `task_output(task_id)` | The full report and the session log. |
 | `list_tasks(limit?)` | The recent tasks of the person, newest first. `limit` is 1 to 100, default 10. |
@@ -222,6 +222,70 @@ in the same form as `repo`, at most 5.
 The read-only clone is a guard, not a boundary: the git token of a host can
 still write where the host lets it. Give a reference repository on a host
 whose token can only read when that matters.
+
+## References
+
+A brief names a page, and does not hold the text of the page. Give the pages
+in `references` on `develop` or `rework`, at most 20. Each entry is one URI:
+
+- `wiki:<path>`, a page of the wiki, such as
+  `wiki:wiki/projects/panel-layout.md`.
+- `document:<path>`, a document, such as
+  `document:documents/jake/panel-plan.md`. A document can be an HTML
+  artifact, so a user interface mockup goes here too.
+- `repo:<host>/<owner>/<name>:<path>`, one file of a repository that the task
+  clones: the task repository, or one in `refs`.
+
+An entry with another scheme, with no path, or with a repository that is not
+`repo` and not in `refs`, is refused. There is no scheme for a page of the
+open web. `task_status` shows `references`.
+
+### How a worker gets a reference
+
+The brief of the worker names each reference of the task in `references`, as
+`{"uri", "label"}`. The label is a short name of the page, such as `wiki page
+panel-layout.md`. The brief holds no content of a page.
+
+The worker reads one page with `GET /worker/reference?uri=<uri>` on the
+worker API, with the task token of the task. The answer is
+`{"content", "truncated"}`. `truncated` is true when the page is longer than
+the cap and the content is cut.
+
+The reference list of the task is the whole allowlist of the route. A URI
+that the list does not hold gets 404, the same answer that the task of
+another person gets. A call with no task token, or with the token of another
+task, is refused. The route only reads: it calls the read tool of the
+gateway, and no tool that writes.
+
+### How the manager reads a reference
+
+A `wiki:` reference is one call to the `files` server of the gateway, and a
+`document:` reference one call to the `documents` server. Each call carries
+`JOSHUA_TOKEN_DEVELOPER`, the person of the task in `X-Joshua-Person`, the
+task in `X-Joshua-Conversation`, and the role `guest`. Set `GATEWAY_URL` for
+the address of the gateway (see "Environment"). Without it, a `wiki:` and a
+`document:` reference are not read. A `repo:` reference needs no call: the
+task clones that repository, so the answer tells the worker to read the file
+in the clone.
+
+The manager holds the content of each pair of a task and a URI for the life
+of the task, so one task reads one page one time. No task reads the content
+of another task.
+
+A reference that does not exist gives `uri not found: <uri>`, and one that
+the person may not read gives `uri refused: <uri>`. Neither one fails the
+task: the worker asks for a working reference with its question tool.
+Content longer than 50000 characters is cut, and the answer says that it is
+cut and names the characters of the page.
+
+### A corrected reference on a resume
+
+`resume` takes `references` too. The new list replaces the list of the task,
+and the brief of the new worker names the new list. The manager drops the
+content of each URI that the new list no longer holds, so the new worker
+reads the pages of the new list only. This is the path for a worker that
+reports a broken reference: correct the URI, and resume the task. A `resume`
+with no `references` keeps the list of the task.
 
 ## An archived repository
 
@@ -544,6 +608,7 @@ applies before the value in the file.
 | `JOSHUA_TOKEN_DEVELOPER` | empty | The fleet token that the manager sends to channels and to core. |
 | `TASKS_URL` | empty | The address of the tasks addon, such as `http://tasks:8000`. The manager adds `/api`, which needs no bearer. Without it, `run_project` is refused. |
 | `CORE_URL` | empty | The address of joshua-ai core, such as `http://core:8000` (Compose) or `http://joshua-core:8000` (Kubernetes). A run reads `GET /v1/limits` from it, which needs no bearer. A task that ends reports its tokens to `POST /v1/usage` with `JOSHUA_TOKEN_DEVELOPER` (see "The token usage of a task"). Without it, the limits are unknown and no usage is reported. |
+| `GATEWAY_URL` | empty | The address of the joshua-ai gateway, such as `http://gateway:8000` (Compose) or `http://joshua-gateway:8000` (Kubernetes). The manager reads the content of a `wiki:` and a `document:` reference from it with `JOSHUA_TOKEN_DEVELOPER` (see "References"). Without it, those references are not read. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | empty | The Claude token of the forwarder. Without it, the forwarder answers 503. |
 | `WORKER_RUNTIME` | `stub` | `docker`, `kubernetes`, or `stub`. `stub` starts no worker and records a fake `success` report, to test the tools. |
 | `WORKER_IMAGE` | empty | The image of a run. `docker` and `kubernetes` need it. The compose file and the chart values set it to the base image of the release, which holds the validators (see "The base worker image"). Your own image, built on the base one, takes its place (see "Using your own worker image"). On Kubernetes, the chart value `worker.image` sets it. |
@@ -883,8 +948,8 @@ lost, and `answer` returns `not_resumable`.
 ## Resuming a task that ran out
 
 A big task can use every turn of its persona, or all of its time, before the
-work is done. `resume(task_id, note?, persona?)` gives such a task one more
-worker, instead of a new task with a new session.
+work is done. `resume(task_id, note?, persona?, references?)` gives such a
+task one more worker, instead of a new task with a new session.
 
 1. The new worker gets the same repository, the same branch, the same work
    directory, and the same persona. `persona` takes another persona, for a
@@ -896,6 +961,9 @@ worker, instead of a new task with a new session.
 3. The work stays in one task: the report of the earlier worker goes into
    `history`, which `task_output` returns, and the status, the cost, and the
    commit of the task are written in place.
+4. `references` is a new reference list for the task. Give it when the worker
+   reports a reference that it cannot read (see
+   [References](#a-corrected-reference-on-a-resume)).
 
 `task_status` has `resumable`, so a resumable failure is clear without the
 log, and `resumes`, the count of the resumes so far. A task takes a resume

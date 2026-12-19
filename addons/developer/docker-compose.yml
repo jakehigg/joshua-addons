@@ -57,6 +57,9 @@ services:
       # network.
       TASKS_URL: ${TASKS_URL:-http://tasks:8000}
       CORE_URL: ${CORE_URL:-http://core:8000}
+      # The joshua-ai gateway, which gives the content of a reference to a
+      # worker. The default is the gateway service on the joshua network.
+      GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}
       JOSHUA_TOKEN_DEVELOPER: ${JOSHUA_TOKEN_DEVELOPER:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       WORKER_RUNTIME: ${WORKER_RUNTIME:-docker}
