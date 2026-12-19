@@ -1424,6 +1424,7 @@ class Manager:
         task: dict[str, Any],
         note: str | None = None,
         persona: str | None = None,
+        references: list[str] | None = None,
     ) -> dict[str, Any]:
         """Take up a task that ran out of turns or out of time, with one new worker.
 
@@ -1431,8 +1432,10 @@ class Manager:
         persona, unless ``persona`` names another one. Its brief holds the
         original brief, the report of the worker before it, the ``note`` when
         there is one, and the instruction to read the checkout, commit what is
-        not committed, and go on. A task that ``resume_refusal`` refuses, and
-        a task at ``work.max_resumes``, get ``not_resumable``.
+        not committed, and go on. ``references`` is a new reference list: it
+        takes the place of the list of the task, and the brief of the new
+        worker names it. A task that ``resume_refusal`` refuses, and a task at
+        ``work.max_resumes``, get ``not_resumable``.
         """
         if note is not None and len(note) > MAX_TEXT:
             return rejected("invalid_arguments", f"note is longer than {MAX_TEXT} characters")
@@ -1450,14 +1453,28 @@ class Manager:
                     f"the persona {persona!r} is not known; list_personas names the personas",
                 )
             chosen = resolved
-        return await self._resume(
+        changes: dict[str, Any] = {}
+        if references is not None:
+            named = self._admit_references(
+                person, [full["repo"], *(full["refs"] or [])], references
+            )
+            if isinstance(named, dict):
+                return named
+            changes["references"] = named or None
+        result = await self._resume(
             person,
             full,
             resume_text(full, note),
             message="A new worker continues the task from the work in its directory.",
             persona=chosen,
             resumes=int(full["resumes"] or 0) + 1,
+            **changes,
         )
+        if references is not None and result["status"] != "rejected":
+            # The task holds the new list now, so the content of a URI that
+            # the new list no longer holds goes.
+            self.references.keep(full["task_id"], changes["references"] or [])
+        return result
 
     def resume_refusal(self, task: dict[str, Any]) -> dict[str, Any] | None:
         """Why ``task`` (the full row) cannot be resumed, as a rejection, or None.

@@ -178,6 +178,7 @@ ALLOWED_UPDATE_FIELDS = frozenset(
         "diff_summary",
         "worker_token",
         "history",
+        "references",
         "asked_at",
         "paused_s",
         "last_wait_s",
@@ -242,6 +243,7 @@ def parse_time(value: str | None) -> datetime | None:
 def build_update_sql(task_id: str, fields: dict[str, Any]) -> tuple[str, list[Any]]:
     """Build a parameterized UPDATE from ``fields``.
 
+    Each column name is quoted, because ``references`` is an SQL keyword.
     Raises ValueError for an unknown field, a bad status, or no fields.
     """
     unknown = set(fields) - ALLOWED_UPDATE_FIELDS
@@ -254,7 +256,7 @@ def build_update_sql(task_id: str, fields: dict[str, Any]) -> tuple[str, list[An
     clauses: list[str] = []
     params: list[Any] = []
     for key, value in fields.items():
-        clauses.append(f"{key} = ?")
+        clauses.append(f'"{key}" = ?')
         if key in JSON_COLUMNS and value is not None and not isinstance(value, str):
             value = json.dumps(value)
         params.append(value)

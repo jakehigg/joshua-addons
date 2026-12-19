@@ -330,7 +330,11 @@ async def answer(task_id: str, text: str, ctx: Context) -> dict:
 
 @mcp.tool()
 async def resume(
-    task_id: str, ctx: Context, note: str | None = None, persona: str | None = None
+    task_id: str,
+    ctx: Context,
+    note: str | None = None,
+    persona: str | None = None,
+    references: list[str] | None = None,
 ) -> dict:
     """Start one new worker for a task that ran out of turns or out of time.
 
@@ -341,7 +345,11 @@ async def resume(
     direction for this worker, such as what to leave out; without it, the
     worker gets the brief and the report of the worker before it only.
     persona is a name from list_personas, for a worker with another model;
-    without it, the persona of the task. task_status shows resumable true
+    without it, the persona of the task. references is a new reference list,
+    in the form that develop takes: it replaces the list of the task, and the
+    brief of the new worker names it. Give it when a worker reports a
+    reference that it cannot read, with the URI corrected. Without it, the
+    task keeps its list. task_status shows resumable true
     when a task takes this call. A call is rejected when the task did not
     fail or time out, when it ended for another cause than the turn limit,
     the session timeout, or a worker that is gone, when its work directory
@@ -351,7 +359,9 @@ async def resume(
     """
     person = _person(ctx)
     task = _own_task(Caller(person=person), task_id)
-    return await _get_manager().resume(person, task, note=note, persona=persona)
+    return await _get_manager().resume(
+        person, task, note=note, persona=persona, references=references
+    )
 
 
 @mcp.tool()

@@ -19,7 +19,8 @@ clone.
 The reader holds one entry for each pair of a task and a URI. A second read
 of one URI in one task makes no second call. No entry is shared between two
 tasks, so a page that changed between two tasks is never read from an old
-entry. ``clear`` drops the entries of a task that ended.
+entry. ``clear`` drops the entries of a task that ended, and ``keep`` drops
+the entry of each URI that a new reference list no longer holds.
 
 A reference that does not exist gives ``uri not found: <uri>``, and one that
 the person may not read gives ``uri refused: <uri>``. A gateway that does not
@@ -126,6 +127,16 @@ def capped(text: str) -> str:
     return f"{text[:MAX_REFERENCE_CHARS]}\n\n{cut}"
 
 
+def was_cut(text: str) -> bool:
+    """True when ``text`` is an answer that ``capped`` cut.
+
+    ``capped`` keeps a text of ``MAX_REFERENCE_CHARS`` characters or fewer as
+    it is, and makes a longer one into that many characters and the line that
+    says it is cut.
+    """
+    return len(text) > MAX_REFERENCE_CHARS
+
+
 @dataclass(frozen=True)
 class Answer:
     """The answer of one read. ``keep`` is false for a failure that can pass."""
@@ -163,6 +174,17 @@ class References:
     def clear(self, task_id: str) -> None:
         """Drop the entries of ``task_id``: a task that ended holds no content."""
         for key in [held for held in self._content if held[0] == task_id]:
+            del self._content[key]
+
+    def keep(self, task_id: str, uris: list[str]) -> None:
+        """Drop the entries of ``task_id`` that ``uris`` does not hold.
+
+        A resume gives the task a new reference list. The entry of a URI that
+        the new list no longer holds goes, so the task reads only the pages
+        that the new list names.
+        """
+        kept = set(uris)
+        for key in [held for held in self._content if held[0] == task_id and held[1] not in kept]:
             del self._content[key]
 
     async def _fetch(self, task_id: str, person: str, uri: str, scheme: str, path: str) -> Answer:

@@ -25,6 +25,9 @@ Routes:
   open. 200 ``{"paused_s"}``.
 - ``GET /worker/answer``: wait up to 25 s for the answer. 200 ``{"answer",
   "waited_s"}``, or 204 when no answer came in that time.
+- ``GET /worker/reference?uri=<uri>``: the content of one reference of the
+  task. 200 ``{"content", "truncated"}``. The URI must be in the reference
+  list of the task; every other URI gets 404.
 - ``POST /worker/log`` ``{"text"}``: add text to the session log.
 - ``PUT /worker/bundle``: store a git bundle of the commits that the push did
   not send, as the raw body. It replaces an earlier bundle of the task. 413
@@ -76,7 +79,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from joshua_developer import platforms, usage
+from joshua_developer import platforms, references, usage
 from joshua_developer.log import get_logger
 from joshua_developer.manager import BUNDLE_SIGNATURES, MAX_BUNDLE, MAX_QUESTION, Manager
 from joshua_developer.platforms import PlatformConfigError
@@ -90,6 +93,9 @@ ANSWER_POLL_S = 25.0
 MAX_LOG_CALL = 256 * 1024
 MAX_BODY = 2 * 1024 * 1024
 _BEARER = "Bearer "
+
+# What the label of a reference calls the page of each scheme.
+REFERENCE_KINDS = {"wiki": "wiki page", "document": "document", "repo": "file"}
 
 # The API paths that the Claude CLI calls. The forwarder refuses every other
 # path. Confirm this list against the gateway log on the next live run.
@@ -145,6 +151,22 @@ def repo_url(repo: str) -> str:
     return f"https://{repo}.git"
 
 
+def reference_label(uri: str) -> str:
+    """The short name of a reference URI, for the brief.
+
+    The label says what the reference is and names its file, such as ``wiki
+    page panel-layout.md``. A ``repo:`` reference names its repository too.
+    """
+    scheme, _, rest = uri.partition(":")
+    kind = REFERENCE_KINDS.get(scheme, "reference")
+    if scheme == "repo":
+        repo, colon, path = rest.rpartition(":")
+        if colon and path.strip():
+            return f"{kind} {path.strip()} of {repo}"
+    name = rest.rsplit("/", 1)[-1].strip()
+    return f"{kind} {name}" if name else kind
+
+
 def read_ca_bundle(path: str) -> str | None:
     """The text of the CA bundle at ``path``, or None when ``path`` is empty or unreadable."""
     if not path:
@@ -162,7 +184,9 @@ def build_brief(manager: Manager, task: dict[str, Any]) -> dict[str, Any]:
     """The brief of a task (the full row) for its worker.
 
     It holds the git token of the task's host, and the token of the host of
-    each reference repository. The brief goes only to the
+    each reference repository. It names each reference of the task in
+    ``references``, and holds no content of a reference: the worker reads one
+    page with ``GET /worker/reference``. The brief goes only to the
     worker that holds the task token, over the internal network. Raises
     PlatformConfigError when the token is gone.
     """
@@ -204,6 +228,11 @@ def build_brief(manager: Manager, task: dict[str, Any]) -> dict[str, Any]:
         "brief": task["brief"],
         # The reference repositories: cloned read-only, never pushed.
         "refs": refs,
+        # The pages of the task. The worker reads one with
+        # GET /worker/reference, so the brief holds no content of a page.
+        "references": [
+            {"uri": uri, "label": reference_label(uri)} for uri in task.get("references") or []
+        ],
         # The git credentials of the hosts of refs, beside git_token.
         "ref_credentials": list(credentials.values()),
         "feedback": task["instructions"],
@@ -396,6 +425,22 @@ def build_worker_app(
             return body
         return JSONResponse({"paused_s": manager.stop_wait(task_id)})
 
+    async def reference(request: Request) -> Response:
+        found = authorize(request)
+        if isinstance(found, Response):
+            return found
+        task_id, task = found
+        uri = (request.query_params.get("uri") or "").strip()
+        if uri not in (task.get("references") or []):
+            # The reference list of the task is the whole allowlist: a URI
+            # outside it is not found, as the task of another person is.
+            logger.warning(
+                {"message": "reference refused: the task does not name it", "task_id": task_id}
+            )
+            return _error(404, "not_found")
+        text = await manager.references.read(task_id, task["person"], uri)
+        return JSONResponse({"content": text, "truncated": references.was_cut(text)})
+
     async def log(request: Request) -> Response:
         found = authorize(request)
         if isinstance(found, Response):
@@ -545,6 +590,7 @@ def build_worker_app(
             Route("/worker/ask", ask, methods=["POST"]),
             Route("/worker/ask/stop", stop_ask, methods=["POST"]),
             Route("/worker/answer", answer, methods=["GET"]),
+            Route("/worker/reference", reference, methods=["GET"]),
             Route("/worker/log", log, methods=["POST"]),
             Route("/worker/bundle", save_bundle, methods=["PUT"]),
             Route("/worker/bundle", get_bundle, methods=["GET"]),
