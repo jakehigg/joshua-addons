@@ -18,6 +18,13 @@ releases, with the images and the packaged chart, are at
   your own image on it takes their place. See "The base worker image" in the
   addon README.
 
+### Changed
+
+- `developer`: the worker image runs Claude Code CLI 2.1.280. The worker
+  installs `claude-agent-sdk` 0.2.158, which bundles that CLI, and the image
+  installs the npm CLI at the same version as the fallback. So a task can use
+  a model that the API gives only to CLI 2.1.280 or newer.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull
