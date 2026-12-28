@@ -8,6 +8,15 @@ releases, with the images and the packaged chart, are at
 
 ### Added
 
+- `developer`: `stop_task(task_id, reason?)` stops the worker of one task, so
+  a task that is not wanted spends no more tokens. The task ends `cancelled`
+  with the reason, which `task_status` gives in `cancel_reason` and the jobs
+  route gives in `reason`. A cancelled task is not a failure. The call pushes
+  nothing, and the work directory and the commits of the task stay, so
+  `resume` takes the task up again. The answer holds the tokens that the task
+  spent before the stop. A `stop_task` on a task that ended already changes
+  nothing. The database adds the `cancel_reason` column on `tasks` at the
+  next start. See "Stopping a task" in the addon README.
 - `developer`: the base worker image holds the validators of a run: `pytest`
   9.1.1, `yamllint` 1.38.0, `helm` 3.16.3, `kustomize` 5.5.0, and
   `kubeconform` 0.6.7 with the schemas of Kubernetes 1.31.0. So a task can
