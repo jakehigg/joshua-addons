@@ -20,9 +20,9 @@ from pathlib import Path
 from typing import Any
 
 TASK_TYPES = ("develop", "rework")
-STATUSES = ("dispatched", "running", "success", "failed", "blocked", "timed_out")
+STATUSES = ("dispatched", "running", "success", "failed", "blocked", "timed_out", "cancelled")
 ACTIVE_STATUSES = ("dispatched", "running")
-TERMINAL_STATUSES = ("success", "failed", "blocked", "timed_out")
+TERMINAL_STATUSES = ("success", "failed", "blocked", "timed_out", "cancelled")
 RUN_STATUSES = ("active", "paused", "stopped", "done")
 # A run in one of these still has work to do, or waits for a person.
 OPEN_RUN_STATUSES = ("active", "paused")
@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     summary TEXT,
     report TEXT,
     error TEXT,
+    cancel_reason TEXT,
     open_question TEXT,
     answer TEXT,
     input_tokens INTEGER,
@@ -116,6 +117,7 @@ STATUS_COLUMNS = (
     "commit_hash",
     "summary",
     "error",
+    "cancel_reason",
     "open_question",
     "input_tokens",
     "output_tokens",
@@ -144,6 +146,7 @@ JOB_COLUMNS = (
     "started_at",
     "notify",
     "workspace",
+    "cancel_reason",
     "open_question",
     "asked_at",
     "input_tokens",
@@ -164,6 +167,7 @@ ALLOWED_UPDATE_FIELDS = frozenset(
         "summary",
         "report",
         "error",
+        "cancel_reason",
         "open_question",
         "answer",
         "input_tokens",
@@ -202,6 +206,7 @@ ADDED_COLUMNS = {
     "tasks_task_id": "TEXT",
     "tasks_task_number": "INTEGER",
     "resumes": "INTEGER NOT NULL DEFAULT 0",
+    "cancel_reason": "TEXT",
 }
 
 # The fields update_run may change.
@@ -434,7 +439,7 @@ class TaskStore:
         ``success``, newest first."""
         cursor = self._execute(
             "SELECT task_id FROM tasks WHERE person = ? AND repo = ? AND branch_name = ? "
-            "AND task_id != ? AND status IN ('failed', 'blocked', 'timed_out') "
+            "AND task_id != ? AND status IN ('failed', 'blocked', 'timed_out', 'cancelled') "
             "ORDER BY completed_at DESC, rowid DESC",
             (person, repo, branch, exclude),
         )

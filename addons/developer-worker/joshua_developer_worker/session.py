@@ -7,7 +7,8 @@ holds WebSearch or WebFetch. ``check_options`` refuses options with another
 tool, another MCP server, or settings from the checkout.
 
 The session runs on a ``Clock``. A watchdog interrupts the session when the
-clock has no time left. The clock pauses while ``ask`` waits for an answer.
+clock has no time left, and when the manager says that the task ended, as
+after a ``stop_task``. The clock pauses while ``ask`` waits for an answer.
 
 A test aid, not for production: ``JOSHUA_WORKER_FAKE_SESSION=1`` makes
 ``run`` skip the SDK and run a scripted session. The scripted session writes
@@ -326,6 +327,11 @@ class SessionLog:
         self._sent = 0
         self._closed = False
 
+    @property
+    def closed(self) -> bool:
+        """True when the manager said the task ended, so the log sends nothing more."""
+        return self._closed
+
     def add(self, line: str) -> None:
         self.lines.append(scrub(line)[:MAX_LOG_LINE])
 
@@ -429,16 +435,24 @@ async def _flush_every(log: SessionLog, every_s: float) -> None:
         await log.flush()
 
 
-async def _watchdog(work: Awaitable[None], clock: Clock, watch_s: float) -> None:
+async def _watchdog(
+    work: Awaitable[None],
+    clock: Clock,
+    watch_s: float,
+    ended: Callable[[], bool] | None = None,
+) -> None:
     """Run ``work`` until it ends, or until ``clock`` has no time left.
 
     The watchdog checks the clock every ``watch_s`` seconds, or sooner when
     less time is left. A paused clock does not run out. Raises TimeoutError,
-    after it cancels ``work``, when the time is used.
+    after it cancels ``work``, when the time is used. ``ended`` tells it that
+    the task ended, and it then raises TaskEnded the same way.
     """
     task = asyncio.ensure_future(work)
     try:
         while True:
+            if ended is not None and ended():
+                raise TaskEnded("the manager says the task ended")
             remaining = clock.remaining()
             if remaining <= 0:
                 raise TimeoutError
@@ -519,6 +533,10 @@ async def run(
 
     ``fake`` (``1`` or ``ask``) runs ``run_scripted`` instead of the SDK. It
     is a test aid. When it is None, the SDK session runs.
+
+    Raises TaskEnded when the manager says the task ended, as it does after
+    ``stop_task``: the session stops, and the worker pushes nothing and sends
+    no report.
     """
     check_options(options)
     if fake:
@@ -529,11 +547,17 @@ async def run(
     try:
         if clock.remaining() <= 0:
             raise TimeoutError
-        await _watchdog(_consume(client, prompt, result, log), clock, watch_s)
+        await _watchdog(
+            _consume(client, prompt, result, log), clock, watch_s, ended=lambda: log.closed
+        )
     except TimeoutError:
         result.timed_out = True
         log.add("session stopped: the deadline passed")
         await _bounded(client.interrupt())
+    except TaskEnded:
+        logger.warning({"message": "the task ended: the session stops"})
+        await _bounded(client.interrupt())
+        raise
     except Exception as exc:  # noqa: BLE001 — every failure becomes a report
         result.is_error = True
         result.error = scrub(f"{type(exc).__name__}: {exc}")[:500]

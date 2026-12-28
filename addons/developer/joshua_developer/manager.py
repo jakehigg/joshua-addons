@@ -35,11 +35,16 @@ task, takes a question from a worker, and wakes the worker that waits for
 the answer. An answer to a task that stopped ``blocked`` or ``timed_out``
 after a push starts a new worker for the same task, on the pushed branch.
 
-A task that ran out of turns, ran out of time, or lost its worker is taken up
-again with ``resume``: one new worker, on the same repository, branch, work
-directory, and persona, with the brief, the report of the worker before it,
-and an optional note. ``work.max_resumes`` caps the resumes of one task, so a
-task that loops still ends.
+``stop_task`` stops the worker of one task that still runs. The task row
+becomes ``cancelled`` with the reason before the worker goes, so the worker
+makes no more model call and pushes nothing. The work directory and the
+commits in it stay, and ``resume`` takes the task up again.
+
+A task that ran out of turns, ran out of time, lost its worker, or was
+cancelled is taken up again with ``resume``: one new worker, on the same
+repository, branch, work directory, and persona, with the brief, the report of
+the worker before it, and an optional note. ``work.max_resumes`` caps the
+resumes of one task, so a task that loops still ends.
 
 When a push fails, the worker stores a bundle of its commits on the manager
 (``<data dir>/bundles/<task id>.bundle``) before it reports. A task with a
@@ -130,7 +135,9 @@ CLOSED_PR_STATES = frozenset({"closed", "merged", "locked"})
 # The states from which an answer resumes a task.
 RESUMABLE_STATUSES = ("blocked", "timed_out")
 # The states from which ``resume`` takes a task up again.
-RESUME_STATUSES = ("failed", "timed_out")
+RESUME_STATUSES = ("failed", "timed_out", "cancelled")
+# The reason of a stop that names none.
+DEFAULT_STOP_REASON = "the person stopped the task"
 # The text in the error of a task that ran out of turns, ran out of time, or
 # lost its worker. ``resume`` continues such a task, and no other.
 RESUME_ERROR_MARKS = (
@@ -216,11 +223,12 @@ async def retry_5xx[T](call: Callable[[], Awaitable[T]]) -> T:
 def ran_out(task: dict[str, Any]) -> bool:
     """True when ``task`` ended at the turn limit, at the session timeout, or with no worker.
 
-    A ``timed_out`` task ran past the time of its persona. Every other end
-    comes from the error text: a refusal, a rejected call, and a git or a
-    push failure name none of ``RESUME_ERROR_MARKS``.
+    A ``timed_out`` task ran past the time of its persona, and a
+    ``cancelled`` task was stopped with ``stop_task`` before it ended. Every
+    other end comes from the error text: a refusal, a rejected call, and a git
+    or a push failure name none of ``RESUME_ERROR_MARKS``.
     """
-    if task["status"] == "timed_out":
+    if task["status"] in ("timed_out", "cancelled"):
         return True
     error = (task.get("error") or "").lower()
     return any(mark in error for mark in RESUME_ERROR_MARKS)
@@ -228,8 +236,13 @@ def ran_out(task: dict[str, Any]) -> bool:
 
 def resume_text(task: dict[str, Any], note: str | None) -> str:
     """What the new worker of a resumed task is told: continue, do not start again."""
+    start = (
+        "The person stopped this task before it ended."
+        if task["status"] == "cancelled"
+        else "This task ran out of turns or out of time."
+    )
     parts = [
-        "This task ran out of turns or out of time. Your work directory holds the "
+        f"{start} Your work directory holds the "
         "checkout of the worker before you. Do not start the task over. First read the "
         "state of the checkout (git status, git log, and the diff of the branch). Commit "
         "what is not committed. Then go on with the brief from there.",
@@ -237,6 +250,9 @@ def resume_text(task: dict[str, Any], note: str | None) -> str:
     summary = ((task.get("report") or {}).get("summary") or "").strip()
     if summary:
         parts.append(f"The summary of the worker before you:\n{summary}")
+    reason = (task.get("cancel_reason") or "").strip()
+    if reason:
+        parts.append(f"Why the person stopped it:\n{reason}")
     error = (task.get("error") or "").strip()
     if error:
         parts.append(f"How that worker ended:\n{error}")
@@ -1043,6 +1059,108 @@ class Manager:
         await notify.send_report(self.settings, self.report_row(full), self._default_notify(full))
         return self.store.get_task(task_id)
 
+    # --- stop --------------------------------------------------------------
+
+    async def stop_task(
+        self, person: str, task: dict[str, Any], reason: str | None = None
+    ) -> dict[str, Any]:
+        """Stop the worker of one task that still runs. The task ends ``cancelled``.
+
+        The row is written before the worker goes, so the worker API, the
+        Claude forwarder, and the git tunnel refuse the worker from that
+        moment: it makes no more model call, and it pushes nothing. The work
+        directory and the commits in it stay, so ``resume`` takes the task up
+        again. The answer holds the tokens that the task spent.
+
+        A task that ended already is not changed: the answer names its status.
+        """
+        task_id = task["task_id"]
+        if reason is not None and len(reason) > MAX_TEXT:
+            return rejected("invalid_arguments", f"reason is longer than {MAX_TEXT} characters")
+        full = self.store.get_task_full(task_id)
+        assert full is not None
+        if task_id in self._finishing:
+            return self._not_stopped(full, f"task {task_id} is ending now; nothing changed")
+        if full["status"] not in ACTIVE_STATUSES:
+            return self._not_stopped(
+                full, f"task {task_id} ended already as {full['status']}; nothing changed"
+            )
+        text = (reason or "").strip() or DEFAULT_STOP_REASON
+        totals = self.usage.get(task_id)
+        fields: dict[str, Any] = {
+            "status": "cancelled",
+            "cancel_reason": cut(text, MAX_REPORT_ERROR),
+            "completed_at": now_iso(),
+            "asked_at": None,
+        }
+        if totals is not None:
+            fields["input_tokens"] = totals.input
+            fields["output_tokens"] = totals.output
+        self.store.end_wait(task_id, self.clock())
+        self.store.update_task(task_id, **fields)
+        stopped = await self._stop_worker(full)
+        self.locks.release(full["repo"], full["scope"], task_id)
+        event = self._answer_events.pop(task_id, None)
+        if event is not None:
+            event.set()
+        self._log_full.discard(task_id)
+        logger.info(
+            {
+                "message": "task cancelled",
+                "task_id": task_id,
+                "person": person,
+                "worker_stopped": stopped,
+            }
+        )
+        await self._report_usage(task_id)
+        row = self.store.get_task_full(task_id)
+        assert row is not None
+        return {
+            "task_id": task_id,
+            "status": "cancelled",
+            "stopped": True,
+            "reason": row["cancel_reason"],
+            "worker_stopped": stopped,
+            "input_tokens": row["input_tokens"] or 0,
+            "output_tokens": row["output_tokens"] or 0,
+            "resumable": self.resume_refusal(row) is None,
+            "message": (
+                "The worker is stopped and the task is cancelled. Its work directory and "
+                "its commits stay. Nothing was pushed by this call."
+            ),
+        }
+
+    def _not_stopped(self, task: dict[str, Any], message: str) -> dict[str, Any]:
+        """The answer of a ``stop_task`` that changed nothing."""
+        return {
+            "task_id": task["task_id"],
+            "status": task["status"],
+            "stopped": False,
+            "reason": task["cancel_reason"],
+            "input_tokens": task["input_tokens"] or 0,
+            "output_tokens": task["output_tokens"] or 0,
+            "message": message,
+        }
+
+    async def _stop_worker(self, task: dict[str, Any]) -> bool:
+        """Stop the worker of ``task`` in the runtime. True when a worker was there.
+
+        A runtime that cannot stop the worker is a warning only: the task row
+        is final, so the worker gets no answer from the manager, and it spends
+        no more tokens.
+        """
+        try:
+            return await self._runtime().stop(task)
+        except Exception as exc:
+            logger.warning(
+                {
+                    "message": "the worker was not stopped",
+                    "task_id": task["task_id"],
+                    "error_type": type(exc).__name__,
+                }
+            )
+            return False
+
     async def _report_usage(self, task_id: str) -> None:
         """Report the tokens of a task that ended to core, and drop its counts.
 
@@ -1298,6 +1416,7 @@ class Manager:
                 report=None,
                 summary=None,
                 error=None,
+                cancel_reason=None,
                 open_question=None,
                 scan=None,
                 findings=None,
@@ -1371,17 +1490,19 @@ class Manager:
     def resume_refusal(self, task: dict[str, Any]) -> dict[str, Any] | None:
         """Why ``task`` (the full row) cannot be resumed, as a rejection, or None.
 
-        A task is resumable when it ``failed`` or ``timed_out``, when it ended
-        at the turn limit, at the session timeout, or with its worker gone,
-        when its work directory still holds a checkout, and when it has fewer
-        than ``work.max_resumes`` resumes.
+        A task is resumable when it ``failed``, ``timed_out``, or
+        ``cancelled``, when it ended at the turn limit, at the session
+        timeout, with its worker gone, or with ``stop_task``, when its work
+        directory still holds a checkout, and when it has fewer than
+        ``work.max_resumes`` resumes.
         """
         task_id = task["task_id"]
         status = task["status"]
         if status not in RESUME_STATUSES:
             return rejected(
                 "not_resumable",
-                f"task {task_id} is {status}; resume takes a task that failed or timed out",
+                f"task {task_id} is {status}; resume takes a task that failed, timed out, "
+                "or was cancelled",
             )
         if not ran_out(task):
             return rejected(

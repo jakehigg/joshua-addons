@@ -23,6 +23,10 @@ that the remote does not have. With ``push_only``, the session of the
 earlier worker was complete: the worker pushes the commits and reports, with
 no session.
 
+When the manager says that the task ended, as it does after a ``stop_task``,
+the worker stops: the session ends, no branch is pushed, and no report is
+sent.
+
 Every call to the manager is tried again for ``MANAGER_GRACE_S`` seconds
 (default 600) while the manager does not answer, so the worker keeps its
 session and its commits through a manager restart. When the report still

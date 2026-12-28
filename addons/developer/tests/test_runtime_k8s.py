@@ -406,6 +406,33 @@ async def test_the_start_grace_comes_from_the_settings(tmp_path) -> None:
         supervisor.cancel()
 
 
+async def test_stop_deletes_the_job_of_one_task_and_records_no_report(tmp_path) -> None:
+    """``stop_task`` stops the worker: the Job goes, and the task gets no report."""
+    recorder = Recorder()
+    runtime, batch, core = make_runtime(tmp_path, recorder)
+    await runtime.start(TASK)
+    # The task row is cancelled before the stop, so the task is no longer active.
+    recorder.active = False
+    assert await runtime.stop(TASK) is True
+    assert batch.deleted[0] == ("dev-worker-12345678", "joshua", "Background")
+    assert core.pods == []
+    assert "dev-worker-12345678" not in runtime._watched
+    # The Job is gone, so the supervisor ends at its next read.
+    batch.read_error = ApiException(status=404)
+    await wait_for(lambda: not runtime._supervisors)
+    assert recorder.reports == []
+
+
+async def test_stop_without_a_job_changes_nothing(tmp_path) -> None:
+    runtime, batch, _ = make_runtime(tmp_path)
+    batch.read_error = ApiException(status=404)
+    assert await runtime.stop(TASK) is False
+    assert batch.deleted == []
+    batch.read_error = ApiException(status=500)
+    with pytest.raises(ApiException):
+        await runtime.stop(TASK)
+
+
 def test_a_stop_gives_up_when_the_pod_stays(tmp_path, caplog) -> None:
     runtime, batch, core = make_runtime(tmp_path, kill_wait_s=0.02)
     core.pods_stay = True

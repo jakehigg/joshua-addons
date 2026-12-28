@@ -342,12 +342,31 @@ async def resume(
 
 
 @mcp.tool()
+async def stop_task(task_id: str, ctx: Context, reason: str | None = None) -> dict:
+    """Stop the worker of one task that still runs, so it spends no more tokens.
+
+    reason says why, and task_status and the job list show it. The task ends
+    cancelled: it is not a failure. The worker makes no more model call, it
+    pushes nothing, and no next task of a run starts. The work directory of
+    the task and the commits in it stay, so the resume tool takes the task up
+    again; the answer says in resumable whether it can. The answer also holds
+    the input and the output tokens that the task spent before the stop. A
+    task that ended already is not changed, and the answer names its status.
+    A task of another person is not found.
+    """
+    person = _person(ctx)
+    task = _own_task(Caller(person=person), task_id)
+    return await _get_manager().stop_task(person, task, reason=reason)
+
+
+@mcp.tool()
 async def task_status(task_id: str, ctx: Context) -> dict:
     """The state of one task.
 
-    status is dispatched, running, success, failed, blocked, or timed_out.
-    The result also has the branch, the base branch, the diff summary, the
-    cost, the summary, the error, the open question, the scan result (clean,
+    status is dispatched, running, success, failed, blocked, timed_out, or
+    cancelled. The result also has the branch, the base branch, the diff
+    summary, the cost, the summary, the error, the reason of a stop
+    (cancel_reason), the open question, the scan result (clean,
     partial, hit, unavailable, or disabled), the resumes of the task, and
     resumable: true when the resume tool takes the task up again. pr_url and
     pr_number name the pull request that a rework works on; a develop task
@@ -486,7 +505,8 @@ def job_of(task: dict[str, Any]) -> dict[str, Any]:
     ``notify_channel`` is the notify reference of the task: ``workspace:<id>``
     for a task that a workspace dispatched, else the chat of the task.
     ``tokens`` is the input and the output tokens together, and ``tokens`` and
-    ``cost`` are 0 for a task with no usage yet.
+    ``cost`` are 0 for a task with no usage yet. ``reason`` is why a cancelled
+    task was stopped, and None for every other task.
     """
     workspace = task["workspace"]
     return {
@@ -500,6 +520,7 @@ def job_of(task: dict[str, Any]) -> dict[str, Any]:
         "workspace": workspace,
         "question": task["open_question"],
         "question_at": task["asked_at"],
+        "reason": task["cancel_reason"],
         "tokens": (task["input_tokens"] or 0) + (task["output_tokens"] or 0),
         "cost": task["estimated_cost"] or 0.0,
     }

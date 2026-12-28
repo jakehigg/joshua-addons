@@ -79,6 +79,12 @@ class FakeContainers:
         self.listed.append(kwargs)
         return list(self.running)
 
+    def get(self, name: str) -> FakeContainer:
+        for container in self.made:
+            if container.name == name and not container.removed and not container.gone:
+                return container
+        raise NotFound("no such container")
+
 
 class FakeNetwork:
     def __init__(self) -> None:
@@ -277,6 +283,31 @@ async def test_an_exit_after_a_report_records_nothing(tmp_path) -> None:
     await runtime.start(TASK)
     await wait_for(lambda: client.containers.made[0].removed)
     assert recorder.reports == []
+
+
+async def test_stop_kills_the_container_of_one_task_and_records_no_report(tmp_path) -> None:
+    """``stop_task`` stops the worker: the container goes, and the task gets no report."""
+    client = FakeClient()
+    recorder = Recorder()
+    client.containers.next_statuses = ["running"] * 1000
+    runtime = DockerRuntime(recorder, settings_for(tmp_path), client=client, poll_s=0.01)
+    await runtime.start(TASK)
+    # The task row is cancelled before the stop, so the task is no longer active.
+    recorder.active = False
+    assert await runtime.stop(TASK) is True
+    container = client.containers.made[0]
+    assert container.killed and container.removed
+    assert "dev-worker-12345678" not in runtime._watched
+    container.gone = True
+    await wait_for(lambda: not runtime._supervisors)
+    assert recorder.reports == []
+
+
+async def test_stop_without_a_container_changes_nothing(tmp_path) -> None:
+    client = FakeClient()
+    runtime = DockerRuntime(Recorder(), settings_for(tmp_path), client=client, poll_s=0.01)
+    assert await runtime.stop(TASK) is False
+    assert client.containers.made == []
 
 
 async def test_a_worker_past_its_timeout_is_killed_and_timed_out(tmp_path) -> None:

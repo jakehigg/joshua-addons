@@ -25,7 +25,7 @@ from conftest import (
     sleep_forever,
 )
 from joshua_developer_worker import main, session
-from joshua_developer_worker.manager_client import ManagerClient
+from joshua_developer_worker.manager_client import ManagerClient, TaskEnded
 
 BRANCH = "developer/task-0001"
 
@@ -517,6 +517,24 @@ async def test_a_task_that_ends_during_the_run_exits_0(
     code, _ = await run(tmp_path, home, manager, [end, result({"summary": "x"})])
     assert code == 0
     assert manager.reports == []
+
+
+async def test_a_stopped_task_pushes_nothing_and_keeps_its_commits(
+    tmp_path: Path, home: Path, bare_repo: Path, manager: FakeManager
+) -> None:
+    """After a ``stop_task`` the manager refuses the worker, so the session stops."""
+    manager.brief = make_brief(bare_repo)
+
+    async def stopped(_: FakeSDKClient) -> Any:
+        manager.ended = True
+        return TaskEnded("the manager says the task ended")
+
+    code, _ = await run(tmp_path, home, manager, [write_file("hello.txt", commit=True), stopped])
+    assert code == 0
+    assert manager.reports == []
+    # No branch reached the remote, and the commit stays in the checkout.
+    assert remote_head(bare_repo, BRANCH) is None
+    assert (tmp_path / "work" / "repo" / "hello.txt").is_file()
 
 
 async def test_an_unexpected_failure_is_reported(

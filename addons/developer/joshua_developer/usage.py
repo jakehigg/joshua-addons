@@ -43,7 +43,7 @@ import re
 import threading
 import zlib
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
@@ -408,6 +408,16 @@ class UsageTracker:
             totals.cache_write += sample.cache_write
             if sample.model:
                 totals.model = sample.model
+
+    def get(self, task_id: str) -> Totals | None:
+        """A copy of the totals of ``task_id``. The counts stay in the tracker.
+
+        ``stop_task`` reads the counts of a task that it cancels with it,
+        before ``report_task`` takes them.
+        """
+        with self._lock:
+            totals = self._totals.get(task_id)
+            return replace(totals) if totals is not None else None
 
     def take(self, task_id: str) -> Totals | None:
         """The totals of ``task_id``, taken out of the tracker. None when it has none."""

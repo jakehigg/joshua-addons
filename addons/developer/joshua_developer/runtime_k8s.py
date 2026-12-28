@@ -34,7 +34,8 @@ no ServiceAccount token and no Service variables. The chart's
 
 After a manager restart, ``reattach`` finds the Job of an active task by its
 name and its task label, and a new supervisor watches it. ``remove_orphans``
-then deletes the Jobs that no supervisor watches.
+then deletes the Jobs that no supervisor watches. ``stop`` finds the Job of
+one task by its name too, deletes it, and waits until its pod is gone.
 
 A supervisor reads the Job every ``poll_s`` seconds. When the Job ends and
 the task has no report, it records the report that the worker wrote to its
@@ -352,6 +353,26 @@ class KubernetesRuntime:
             return False
         logger.info({"message": "worker reattached", "task_id": task["task_id"], "job": name})
         self._watch(task, name)
+        return True
+
+    async def stop(self, task: dict[str, Any]) -> bool:
+        """Delete the Job of ``task`` and wait for its pod to go.
+
+        False when no Job is there. The task row is final before the stop,
+        so the supervisor of the Job records no report for it.
+        """
+        name = worker_name(task)
+        try:
+            await asyncio.to_thread(
+                self.batch.read_namespaced_job, name=name, namespace=self.namespace
+            )
+        except ApiException as exc:
+            if exc.status == 404:
+                return False
+            raise
+        await asyncio.to_thread(self._stop, name)
+        self._watched.discard(name)
+        logger.info({"message": "worker stopped", "task_id": task["task_id"], "job": name})
         return True
 
     async def _supervise(
