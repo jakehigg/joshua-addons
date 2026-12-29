@@ -28,6 +28,10 @@ Routes:
 - ``GET /worker/reference?uri=<uri>``: the content of one reference of the
   task. 200 ``{"content", "truncated"}``. The URI must be in the reference
   list of the task. Every other URI gets 404.
+- ``POST /worker/limits`` ``{"name", "used_pct", "resets_at"}``: one usage
+  limits window that the session saw. 200 ``{"recorded": true, "paused":
+  <bool>}``; ``paused`` is true when the window paused the run of the task.
+  The task that runs is never stopped.
 - ``POST /worker/log`` ``{"text"}``: add text to the session log.
 - ``PUT /worker/bundle``: store a git bundle of the commits that the push did
   not send, as the raw body. It replaces an earlier bundle of the task. 413
@@ -83,6 +87,7 @@ from joshua_developer import platforms, references, usage
 from joshua_developer.log import get_logger
 from joshua_developer.manager import BUNDLE_SIGNATURES, MAX_BUNDLE, MAX_QUESTION, Manager
 from joshua_developer.platforms import PlatformConfigError
+from joshua_developer.runs import Window
 from joshua_developer.runtime import Report
 from joshua_developer.store import TERMINAL_STATUSES
 
@@ -441,6 +446,23 @@ def build_worker_app(
         text = await manager.references.read(task_id, task["person"], uri)
         return JSONResponse({"content": text, "truncated": references.was_cut(text)})
 
+    async def limits(request: Request) -> Response:
+        found = authorize(request)
+        if isinstance(found, Response):
+            return found
+        task_id, _ = found
+        data = await json_body(request)
+        if isinstance(data, Response):
+            return data
+        if data is None:
+            return _error(400, "bad_request")
+        try:
+            window = Window.model_validate(data)
+        except ValidationError:
+            return _error(400, "bad_request")
+        paused = await manager.record_rate_limit(task_id, window)
+        return JSONResponse({"recorded": True, "paused": paused})
+
     async def log(request: Request) -> Response:
         found = authorize(request)
         if isinstance(found, Response):
@@ -591,6 +613,7 @@ def build_worker_app(
             Route("/worker/ask/stop", stop_ask, methods=["POST"]),
             Route("/worker/answer", answer, methods=["GET"]),
             Route("/worker/reference", reference, methods=["GET"]),
+            Route("/worker/limits", limits, methods=["POST"]),
             Route("/worker/log", log, methods=["POST"]),
             Route("/worker/bundle", save_bundle, methods=["PUT"]),
             Route("/worker/bundle", get_bundle, methods=["GET"]),

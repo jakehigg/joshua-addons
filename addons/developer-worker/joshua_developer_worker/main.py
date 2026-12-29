@@ -565,7 +565,12 @@ async def _work(
         stderr=lambda line: log_.add(f"cli: {line}"),
         add_dirs=reference_dirs,
     )
-    kwargs: dict[str, Any] = {"log": log_, "asker": asker, "fake": env.fake_session}
+    kwargs: dict[str, Any] = {
+        "log": log_,
+        "asker": asker,
+        "fake": env.fake_session,
+        "manager": client,
+    }
     if client_factory is not None:
         kwargs["client_factory"] = client_factory
     with step("session", task_id):

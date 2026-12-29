@@ -58,7 +58,12 @@ def test_the_run_settings(tmp_path: Path) -> None:
     assert unset.tasks_url is None and unset.core_url is None and unset.gateway_url is None
     assert unset.config.runs.ceiling_five_hour_pct == 80
     assert unset.config.runs.ceiling_seven_day_pct == 90
-    path = write_config(tmp_path, {**CONFIG, "runs": {"ceiling_five_hour_pct": 70}})
+    assert unset.config.runs.resume_five_hour_pct == 40
+    assert unset.config.runs.resume_seven_day_pct == 45
+    path = write_config(
+        tmp_path,
+        {**CONFIG, "runs": {"ceiling_five_hour_pct": 70, "resume_five_hour_pct": 30}},
+    )
     settings = settings_from_env(
         env_for(
             path,
@@ -72,6 +77,8 @@ def test_the_run_settings(tmp_path: Path) -> None:
     assert settings.gateway_url == "http://joshua-gateway:8000"
     assert settings.config.runs.ceiling_five_hour_pct == 70
     assert settings.config.runs.ceiling_seven_day_pct == 90
+    assert settings.config.runs.resume_five_hour_pct == 30
+    assert settings.config.runs.resume_seven_day_pct == 45
 
 
 def test_the_plan_example_loads(tmp_path: Path) -> None:

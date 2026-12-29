@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS runs (
     current_task_number INTEGER,
     current_task_id TEXT,
     retried INTEGER NOT NULL DEFAULT 0,
+    limits_window TEXT,
+    limits_reset_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -213,6 +215,14 @@ ADDED_COLUMNS = {
     "cancel_reason": "TEXT",
 }
 
+# Columns of ``runs`` that an older database does not have: name to type.
+ADDED_RUN_COLUMNS = {
+    # The window that paused the run for the limits, and the time it resets.
+    # A run that waits for a person has none.
+    "limits_window": "TEXT",
+    "limits_reset_at": "TEXT",
+}
+
 # The fields update_run may change.
 ALLOWED_RUN_FIELDS = frozenset(
     {
@@ -222,6 +232,8 @@ ALLOWED_RUN_FIELDS = frozenset(
         "current_task_number",
         "current_task_id",
         "retried",
+        "limits_window",
+        "limits_reset_at",
     }
 )
 
@@ -313,6 +325,10 @@ class TaskStore:
             for name, kind in ADDED_COLUMNS.items():
                 if name not in have:
                     self._conn.execute(f'ALTER TABLE tasks ADD COLUMN "{name}" {kind}')
+            have_runs = {row[1] for row in self._conn.execute("PRAGMA table_info(runs)")}
+            for name, kind in ADDED_RUN_COLUMNS.items():
+                if name not in have_runs:
+                    self._conn.execute(f'ALTER TABLE runs ADD COLUMN "{name}" {kind}')
 
     def close(self) -> None:
         with self._lock:
@@ -579,6 +595,18 @@ class TaskStore:
             (repo, project),
         )
         return _run_row(cursor.fetchone())
+
+    def list_limits_paused_runs(self) -> list[dict[str, Any]]:
+        """The runs that a limits window paused, oldest first.
+
+        A run that a person paused has no ``limits_window``, so it is not in
+        the list and the resume timer leaves it alone.
+        """
+        cursor = self._execute(
+            "SELECT * FROM runs WHERE status = 'paused' AND limits_window IS NOT NULL "
+            "ORDER BY updated_at, rowid"
+        )
+        return [row for row in (_run_row(r) for r in cursor.fetchall()) if row is not None]
 
     def run_has_active_task(self, run_id: str) -> bool:
         cursor = self._execute(

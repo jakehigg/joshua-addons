@@ -78,6 +78,11 @@ directory has no compose file and no `values.yaml`.
    worker made could carry a file the model never meant to publish. The push
    runs no git hook of the checkout.
 
+The CLI sends a rate limit event each time the usage limits change. The
+worker sends the 5-hour window and the 7-day window of such an event to the
+manager (`POST /worker/limits`). A window at or over its ceiling pauses the
+run of the task. The session goes on: a limits window never stops it.
+
 The report status is `success` when the session ends with no `blocked` in
 its result, and `blocked` when the model sets `blocked`. When the clock runs
 out, the status is `blocked` if a question is still open, else

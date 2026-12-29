@@ -253,6 +253,42 @@ def test_runs_are_stored_listed_and_updated(store: TaskStore) -> None:
         store.update_run("r1", status="weird")
 
 
+def test_only_a_limits_pause_is_in_the_list(store: TaskStore) -> None:
+    for run_id in ("r1", "r2", "r3"):
+        store.create_run(run_id=run_id, person="alex", repo="a", project="p", branch="b")
+    store.update_run("r1", status="paused", limits_window="five_hour", limits_reset_at="later")
+    # A pause by a person holds no window, and an active run is no pause.
+    store.update_run("r2", status="paused")
+    store.update_run("r3", limits_window="five_hour")
+    rows = store.list_limits_paused_runs()
+    assert [r["run_id"] for r in rows] == ["r1"]
+    assert rows[0]["limits_reset_at"] == "later"
+    store.update_run("r1", status="active", limits_window=None, limits_reset_at=None)
+    assert store.list_limits_paused_runs() == []
+
+
+def test_an_old_runs_table_gets_the_limits_columns(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "developer.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE runs (run_id TEXT PRIMARY KEY, person TEXT NOT NULL, repo TEXT NOT NULL, "
+        "project TEXT NOT NULL, project_name TEXT, branch TEXT NOT NULL, workspace TEXT, "
+        "persona TEXT, notify TEXT, status TEXT NOT NULL DEFAULT 'active', "
+        "current_task_number INTEGER, current_task_id TEXT, "
+        "retried INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    )
+    conn.commit()
+    conn.close()
+    store = TaskStore(path)
+    store.create_run(run_id="r", person="alex", repo="a", project="p", branch="b")
+    store.update_run("r", status="paused", limits_window="seven_day", limits_reset_at="later")
+    [row] = store.list_limits_paused_runs()
+    assert row["run_id"] == "r" and row["limits_window"] == "seven_day"
+    store.close()
+
+
 def test_end_wait_adds_the_wait_to_paused_s(store: TaskStore) -> None:
     from datetime import UTC, datetime, timedelta
 

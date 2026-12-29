@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
+from claude_agent_sdk import (
+    AssistantMessage,
+    RateLimitEvent,
+    RateLimitInfo,
+    ResultMessage,
+    TextBlock,
+    ToolUseBlock,
+)
 from conftest import (
     GIT_TOKEN,
     MANAGER_URL,
@@ -410,6 +418,91 @@ async def test_a_log_that_fails_is_sent_later(manager: FakeManager) -> None:
     log.client = manager.client()
     await log.flush()
     assert manager.logs == ["one\n"]
+
+
+def rate_limit(**fields: Any) -> RateLimitEvent:
+    info = RateLimitInfo(status="allowed_warning", **fields)
+    return RateLimitEvent(rate_limit_info=info, uuid="u1", session_id="s1")
+
+
+def test_window_of_takes_the_two_windows_the_manager_guards() -> None:
+    window = session.window_of(
+        RateLimitInfo(
+            status="allowed_warning",
+            rate_limit_type="five_hour",
+            utilization=0.853,
+            resets_at=4071006240,
+        )
+    )
+    assert window == {
+        "name": "five_hour",
+        "used_pct": 85.3,
+        "resets_at": "2099-01-02T03:04:00+00:00",
+    }
+    # Another window type, and an event with no utilization, go nowhere.
+    other = RateLimitInfo(status="allowed", rate_limit_type="seven_day_opus", utilization=0.9)
+    assert session.window_of(other) is None
+    empty = RateLimitInfo(status="allowed", rate_limit_type="seven_day")
+    assert session.window_of(empty) is None
+    no_time = RateLimitInfo(status="allowed", rate_limit_type="seven_day", utilization=0.5)
+    assert session.window_of(no_time) == {
+        "name": "seven_day",
+        "used_pct": 50.0,
+        "resets_at": None,
+    }
+
+
+async def test_a_rate_limit_event_goes_to_the_manager_and_the_session_goes_on(
+    tmp_path: Path, manager: FakeManager
+) -> None:
+    manager.limits_paused = True
+    options = options_for(tmp_path, manager, Clock(60))
+    script = [
+        rate_limit(rate_limit_type="five_hour", utilization=0.85, resets_at=4071006240),
+        rate_limit(rate_limit_type="overage", utilization=0.1),
+        AssistantMessage(content=[TextBlock(text="All good.")], model="m"),
+        result_message(),
+    ]
+    log = session.SessionLog(manager.client())
+    client = manager.client()
+    result = await session.run(
+        options, "go", Clock(30), log=log, client_factory=fake_factory(script), manager=client
+    )
+    await client.aclose()
+    assert result.is_error is False and result.text == "done"
+    assert manager.windows == [
+        {"name": "five_hour", "used_pct": 85.0, "resets_at": "2099-01-02T03:04:00+00:00"}
+    ]
+    joined = "".join(manager.logs)
+    assert "limits five_hour at 85 percent" in joined
+    assert "the run of this task paused for the limits" in joined
+
+
+async def test_a_rate_limit_event_that_the_manager_refuses_is_only_logged(
+    tmp_path: Path, manager: FakeManager, caplog
+) -> None:
+    options = options_for(tmp_path, manager, Clock(60))
+    script = [rate_limit(rate_limit_type="five_hour", utilization=0.85), result_message()]
+    log = session.SessionLog(manager.client())
+    client = manager.client(token="wrong")
+    with caplog.at_level(logging.WARNING):
+        result = await session.run(
+            options, "go", Clock(30), log=log, client_factory=fake_factory(script), manager=client
+        )
+    await client.aclose()
+    assert result.is_error is False
+    assert "the limits window was not sent" in caplog.text
+    assert "limits five_hour" not in "".join(manager.logs)
+
+
+async def test_a_session_without_a_manager_sends_no_window(
+    tmp_path: Path, manager: FakeManager
+) -> None:
+    options = options_for(tmp_path, manager, Clock(60))
+    script = [rate_limit(rate_limit_type="five_hour", utilization=0.85), result_message()]
+    log = session.SessionLog(manager.client())
+    await session.run(options, "go", Clock(30), log=log, client_factory=fake_factory(script))
+    assert manager.windows == []
 
 
 def test_parse_structured() -> None:

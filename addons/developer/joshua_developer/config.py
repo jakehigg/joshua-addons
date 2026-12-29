@@ -301,14 +301,22 @@ class ScanConfig(_Model):
 
 
 class RunsConfig(_Model):
-    """The ceilings of a run (``runs`` in ``developer.yaml``), in percent used.
+    """The limits of a run (``runs`` in ``developer.yaml``), in percent used.
 
-    A run pauses before it starts a task when a limits window is at or over
-    its ceiling. A window that core cannot give is unknown, and a run goes on.
+    A run pauses when a limits window is at or over its ceiling: before it
+    starts a task, and during a task, from the rate limit events of the
+    worker. After the window resets, the run becomes active again by itself
+    when the window is under its resume level. A window that core cannot give
+    is unknown, and a run goes on.
+
+    A resume level over the ceiling of its window counts as the ceiling, so a
+    run that becomes active again always has room to work.
     """
 
     ceiling_five_hour_pct: int = Field(default=80, ge=1, le=100, strict=True)
     ceiling_seven_day_pct: int = Field(default=90, ge=1, le=100, strict=True)
+    resume_five_hour_pct: int = Field(default=40, ge=1, le=100, strict=True)
+    resume_seven_day_pct: int = Field(default=45, ge=1, le=100, strict=True)
 
 
 class DeveloperConfig(_Model):

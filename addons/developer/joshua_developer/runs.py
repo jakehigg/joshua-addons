@@ -8,8 +8,18 @@ the same branch. A run opens no pull request, and it never merges.
 
 A step costs no model turn. The person's chat gets a verbatim line for each
 finished task. A model turn comes only when a person must act: a failure that
-a retry did not fix, a question, the end of a phase (a task group), a limits
-ceiling, a blocked project, or the end of the project.
+a retry did not fix, a question, the end of a phase (a task group), a blocked
+project, or the end of the project.
+
+A run guards the usage limits itself. It pauses when a window is at or over
+its ceiling: before it starts a task, from ``GET /v1/limits``, and during a
+task, from the rate limit events that the worker sends to
+``POST /worker/limits``. A pause for the limits holds the window and its
+reset time on the run row. ``watch_limits_forever`` then looks at those runs,
+and makes a run active again when the window reset and is under its resume
+level. The timer costs no model turn, and a manager restart does not lose it:
+the state is on the run row, and the timer reads the rows again at start. A
+run that a person paused holds no window, so the timer never resumes it.
 
 The tasks addon is called at ``TASKS_URL`` (its ``/api``, which has no
 bearer). Core is called at ``CORE_URL`` for ``GET /v1/limits``, which also has
@@ -18,15 +28,19 @@ no bearer. A step never raises into ``record_report``.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
-from typing import TYPE_CHECKING, Any
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from joshua_developer import notify
 from joshua_developer.log import get_logger
 from joshua_developer.repos import RepoError, check_branch
+from joshua_developer.store import utcnow
 
 if TYPE_CHECKING:
     from joshua_developer.manager import Manager
@@ -35,7 +49,12 @@ logger = get_logger("joshua_developer.runs")
 
 REQUEST_TIMEOUT_S = 10.0
 LIMITS_PATH = "/v1/limits"
-WINDOWS = (("five_hour", "5-hour"), ("seven_day", "weekly"))
+# The limits windows a run guards, and what a chat line calls each one.
+WINDOWS = {"five_hour": "5-hour", "seven_day": "weekly"}
+# The time between two looks at the runs that wait for a limits reset.
+LIMITS_CHECK_S = 300.0
+# The run fields of a limits pause, cleared: the run waits for no window.
+CLEAR_LIMITS = {"limits_window": None, "limits_reset_at": None}
 # The lines of a task's notes that the run adds. A brief never holds them.
 _RUN_NOTE = re.compile(r"^(dispatched\b|done\b)", re.IGNORECASE)
 BRIEF_TAIL = "Commit and push your work."
@@ -48,6 +67,83 @@ class TasksError(Exception):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
+
+
+class Window(BaseModel):
+    """One usage limits window, from core or from a worker's rate limit event.
+
+    ``reset`` is true when core says the window reset. Core fills its
+    snapshot from the rate limit events of the model calls, so after the
+    reset ``used_pct`` holds the old value until the next call: a window that
+    reset has room, whatever its percent says.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: Literal["five_hour", "seven_day"]
+    used_pct: float | None = None
+    resets_at: datetime | None = None
+    reset: bool = False
+
+    @field_validator("resets_at")
+    @classmethod
+    def _aware(cls, value: datetime | None) -> datetime | None:
+        """A time with no offset is UTC, so every comparison is safe."""
+        return value if value is None or value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+    @property
+    def words(self) -> str:
+        """What a chat line calls this window."""
+        return WINDOWS[self.name]
+
+    @property
+    def percent(self) -> str:
+        """The used percent for a chat line, or ``unknown``."""
+        return "unknown" if self.used_pct is None else f"{self.used_pct:g}"
+
+    @property
+    def when(self) -> str:
+        """The reset time as a sentence for a chat line."""
+        if self.resets_at is None:
+            return "Core does not give the time it resets."
+        return f"It resets at {self.resets_at.isoformat(timespec='minutes')}."
+
+
+def reset_time(value: Any) -> datetime | None:
+    """The ``resets_at`` of a core window as a datetime, or None.
+
+    Core sends an ISO 8601 string with an offset. A value that is not one is
+    no reset time.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def windows_of(data: Any) -> list[Window]:
+    """The windows of a ``GET /v1/limits`` answer. An answer with none gives none."""
+    if not isinstance(data, dict) or not data.get("available"):
+        return []
+    found: list[Window] = []
+    for name in WINDOWS:
+        raw = data.get(name)
+        if not isinstance(raw, dict):
+            continue
+        used = raw.get("used_pct")
+        number = isinstance(used, int | float) and not isinstance(used, bool)
+        found.append(
+            Window(
+                name=name,  # type: ignore[arg-type]
+                used_pct=float(used) if number else None,
+                resets_at=reset_time(raw.get("resets_at")),
+                reset=bool(raw.get("reset")),
+            )
+        )
+    return found
 
 
 def make_client() -> httpx.AsyncClient:
@@ -79,6 +175,30 @@ def append_note(notes: str | None, line: str) -> str:
 
 def label(task: dict[str, Any]) -> str:
     return f"#{task['number']} {task['title']}"
+
+
+def project_of(run: dict[str, Any]) -> str:
+    """The name of the project of a run, else its id."""
+    return str(run["project_name"] or run["project"])
+
+
+def pause_text(run: dict[str, Any], window: Window, ceiling: int) -> str:
+    """The line the chat gets when a limits window pauses a run."""
+    return (
+        f"Run on {project_of(run)} paused: the {window.words} limit is at {window.percent} "
+        f"percent; the ceiling is {ceiling}. {window.when} The run goes on by itself when the "
+        f"window has room. Branch: {run['branch']}."
+    )
+
+
+def resume_text(run: dict[str, Any], words: str) -> str:
+    """The line the chat gets when a run goes on after a limits pause."""
+    number = run["current_task_number"]
+    task = f" Task #{number} started." if number else ""
+    return (
+        f"Run on {project_of(run)} is active again: the {words} limit has room."
+        f"{task} Branch: {run['branch']}."
+    )
 
 
 class TasksClient:
@@ -230,8 +350,9 @@ class Runs:
             "task_id": result.get("task_id"),
             "message": (
                 "Run started. Each finished task starts the next one with no model turn. "
-                "You get a message at the end of a phase, at a limits ceiling, on a "
-                "question, on a failure the retry did not fix, and at the end of the project."
+                "You get a message at the end of a phase, on a question, on a failure the "
+                "retry did not fix, and at the end of the project. A limits ceiling pauses "
+                "the run, and the run goes on by itself when the window has room again."
             ),
         }
 
@@ -264,11 +385,19 @@ class Runs:
         return pool[0]
 
     async def pause(self, run: dict[str, Any]) -> dict[str, Any]:
+        """Pause a run for a person. The resume timer never starts such a run."""
         if run["status"] == "paused":
-            return self.describe(run, "The run is paused already.")
+            waited = bool(run["limits_window"])
+            self.store.update_run(run["run_id"], **CLEAR_LIMITS)
+            return self.describe(
+                self.store.get_run(run["run_id"]),
+                "The run is paused already. It waits for a person now, not for a limits reset."
+                if waited
+                else "The run is paused already.",
+            )
         if run["status"] != "active":
             return rejected("run_not_pausable", f"the run is {run['status']}")
-        self.store.update_run(run["run_id"], status="paused")
+        self.store.update_run(run["run_id"], status="paused", **CLEAR_LIMITS)
         return self.describe(
             self.store.get_run(run["run_id"]),
             "The run is paused. The task that runs now goes on to its end; no next task starts.",
@@ -277,7 +406,7 @@ class Runs:
     async def stop(self, run: dict[str, Any]) -> dict[str, Any]:
         if run["status"] in ("stopped", "done"):
             return self.describe(run, f"The run is {run['status']} already.")
-        self.store.update_run(run["run_id"], status="stopped")
+        self.store.update_run(run["run_id"], status="stopped", **CLEAR_LIMITS)
         return self.describe(
             self.store.get_run(run["run_id"]),
             "The run is stopped. The task that runs now goes on to its end; no next task starts.",
@@ -299,7 +428,7 @@ class Runs:
             )
         run_id = run["run_id"]
         if self.store.run_has_active_task(run_id):
-            self.store.update_run(run_id, status="active", retried=False)
+            self.store.update_run(run_id, status="active", retried=False, **CLEAR_LIMITS)
             return self.describe(self.store.get_run(run_id), "The run is active. Its task goes on.")
         try:
             entry = await client.next_step(run["project"])
@@ -308,14 +437,14 @@ class Runs:
         ready = entry.get("tasks") or []
         if not ready:
             done = not entry.get("open_count")
-            self.store.update_run(run_id, status="done" if done else "paused")
+            self.store.update_run(run_id, status="done" if done else "paused", **CLEAR_LIMITS)
             return self.describe(
                 self.store.get_run(run_id),
                 "The project has no open task."
                 if done
                 else "All the open tasks of the project are blocked.",
             )
-        self.store.update_run(run_id, status="active", retried=False)
+        self.store.update_run(run_id, status="active", retried=False, **CLEAR_LIMITS)
         result = await self._dispatch(self.store.get_run(run_id) or run, ready[0], client)
         if result.get("status") == "rejected":
             self.store.update_run(run_id, status="paused")
@@ -482,8 +611,8 @@ class Runs:
                 task,
             )
             return
-        if over:
-            await self._pause(run, f"Run on {name} paused: {over} Branch: {run['branch']}.", task)
+        if over is not None:
+            await self._pause_for_limits(run, over, task)
             return
         result = await self._dispatch(run, following, client)
         if result.get("status") == "rejected":
@@ -498,10 +627,39 @@ class Runs:
 
     # --- the limits --------------------------------------------------------
 
-    async def over_ceiling(self) -> str | None:
-        """A sentence when a limits window is at or over its ceiling, else None.
+    def ceiling_of(self, name: str) -> int:
+        """The ceiling of one window, in percent used."""
+        return int(getattr(self.manager.config.runs, f"ceiling_{name}_pct"))
 
-        A window that core cannot give is unknown, and unknown is not over.
+    def resume_level_of(self, name: str) -> int:
+        """The resume level of one window, in percent used.
+
+        A level over the ceiling of the window counts as the ceiling, so a
+        run that becomes active again always has room to work.
+        """
+        level = int(getattr(self.manager.config.runs, f"resume_{name}_pct"))
+        return min(level, self.ceiling_of(name))
+
+    def is_over(self, window: Window) -> bool:
+        """True when ``window`` is at or over its ceiling.
+
+        A window that reset has room, and a window with no percent is
+        unknown. Neither one is over.
+        """
+        if window.reset or window.used_pct is None:
+            return False
+        return window.used_pct >= self.ceiling_of(window.name)
+
+    def has_room(self, window: Window) -> bool:
+        """True when ``window`` is under its resume level, or reset."""
+        if window.reset or window.used_pct is None:
+            return True
+        return window.used_pct < self.resume_level_of(window.name)
+
+    async def read_limits(self) -> list[Window] | None:
+        """The windows of core, or None when the limits are unknown.
+
+        An unknown answer is no reason to pause: a run goes on.
         """
         base = self.manager.settings.core_url
         if not base:
@@ -512,20 +670,106 @@ class Runs:
             data = response.json() if response.status_code == 200 else None
         except (httpx.HTTPError, ValueError):
             data = None
-        if not isinstance(data, dict) or not data.get("available"):
+        found = windows_of(data)
+        if not found:
             logger.info({"message": "run: the limits are unknown, so the run goes on"})
             return None
-        config = self.manager.config.runs
-        ceilings = {
-            "five_hour": config.ceiling_five_hour_pct,
-            "seven_day": config.ceiling_seven_day_pct,
-        }
-        for name, words in WINDOWS:
-            window = data.get(name)
-            used = window.get("used_pct") if isinstance(window, dict) else None
-            if isinstance(used, int | float) and used >= ceilings[name]:
-                return f"the {words} limit is at {used:g} percent; the ceiling is {ceilings[name]}."
-        return None
+        return found
+
+    async def over_ceiling(self) -> Window | None:
+        """The first window that is at or over its ceiling, else None."""
+        windows = await self.read_limits()
+        return next((w for w in windows or [] if self.is_over(w)), None)
+
+    async def on_rate_limit(self, task: dict[str, Any], window: Window) -> bool:
+        """Take one rate limit window that the worker of ``task`` saw.
+
+        A window at or over its ceiling pauses the run of the task, so the
+        step starts no next task. The task that runs now goes on to its end.
+        Returns True when the run paused.
+        """
+        run = self.store.get_run(task["run_id"]) if task.get("run_id") else None
+        if run is None or run["status"] != "active" or not self.is_over(window):
+            return False
+        logger.info(
+            {
+                "message": "run: a rate limit event is over the ceiling",
+                "run_id": run["run_id"],
+                "task_id": task["task_id"],
+                "window": window.name,
+            }
+        )
+        await self._pause_for_limits(run, window, task)
+        return True
+
+    async def watch_limits_forever(self, interval_s: float = LIMITS_CHECK_S) -> None:
+        """Look at the runs that wait for a limits reset, now and every ``interval_s`` seconds.
+
+        The first look is at start, so a manager restart takes the runs of
+        the store up again.
+        """
+        while True:
+            await self.check_limits_pauses()
+            await asyncio.sleep(interval_s)
+
+    async def check_limits_pauses(self, now: datetime | None = None) -> list[str]:
+        """Make each run that waits for a limits reset and has room active again.
+
+        Returns the ids of the runs it started. It never raises: a run that
+        fails stays paused, and the next look takes it up again.
+        """
+        when = now or utcnow()
+        started: list[str] = []
+        for run in self.store.list_limits_paused_runs():
+            try:
+                if await self._check_pause(run, when):
+                    started.append(run["run_id"])
+            except Exception as exc:
+                logger.error(
+                    {
+                        "message": "run: the limits check failed",
+                        "run_id": run["run_id"],
+                        "error_type": type(exc).__name__,
+                    },
+                    exc_info=True,
+                )
+        return started
+
+    async def _check_pause(self, run: dict[str, Any], now: datetime) -> bool:
+        """Resume one run that waits for a limits reset. True when it is active again."""
+        name = str(run["limits_window"])
+        resets_at = reset_time(run["limits_reset_at"])
+        if resets_at is not None and now < resets_at:
+            return False
+        windows = await self.read_limits()
+        window = next((w for w in windows or [] if w.name == name), None)
+        if window is not None and not self.has_room(window):
+            logger.info(
+                {
+                    "message": "run: the limits window is still over the resume level",
+                    "run_id": run["run_id"],
+                    "window": name,
+                }
+            )
+            return False
+        result = await self.resume(run)
+        fresh = self.store.get_run(run["run_id"])
+        if result.get("status") == "rejected" or fresh is None or fresh["status"] != "active":
+            if fresh is not None and fresh["status"] == "paused":
+                # The run keeps its window, so the next look takes it up again.
+                self.store.update_run(
+                    run["run_id"], limits_window=name, limits_reset_at=run["limits_reset_at"]
+                )
+            logger.warning(
+                {
+                    "message": "run: the limits pause did not start the next task",
+                    "run_id": run["run_id"],
+                    "reason": result.get("reason") or result.get("status"),
+                }
+            )
+            return False
+        await self._say(fresh, resume_text(fresh, WINDOWS[name]), None)
+        return True
 
     # --- the events --------------------------------------------------------
 
@@ -563,5 +807,21 @@ class Runs:
     async def _pause(
         self, run: dict[str, Any], text: str, task: dict[str, Any] | None = None
     ) -> None:
-        self.store.update_run(run["run_id"], status="paused")
+        self.store.update_run(run["run_id"], status="paused", **CLEAR_LIMITS)
         await self._wake(run, text, task)
+
+    async def _pause_for_limits(
+        self, run: dict[str, Any], window: Window, task: dict[str, Any] | None = None
+    ) -> None:
+        """Pause a run for a limits window, and tell the chat in one plain line.
+
+        The run row holds the window and its reset time, so the resume timer
+        takes the run up again, also after a manager restart.
+        """
+        self.store.update_run(
+            run["run_id"],
+            status="paused",
+            limits_window=window.name,
+            limits_reset_at=window.resets_at.isoformat() if window.resets_at else None,
+        )
+        await self._say(run, pause_text(run, window, self.ceiling_of(window.name)), task)

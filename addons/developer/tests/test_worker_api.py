@@ -99,6 +99,7 @@ ROUTES = [
     ("GET", "/worker/answer", None),
     ("GET", "/worker/reference?uri=wiki:a.md", None),
     ("POST", "/worker/log", {"text": "line"}),
+    ("POST", "/worker/limits", {"name": "five_hour", "used_pct": 10.0}),
     ("PUT", "/worker/bundle", None),
     ("GET", "/worker/bundle", None),
     ("POST", "/worker/claude/v1/messages", {"model": "m"}),
@@ -360,6 +361,21 @@ async def test_the_log_goes_to_task_output_and_stops_at_its_cap(
     drops = [r for r in caplog.records if "session log full" in str(r.msg)]
     assert len(drops) == 1
     assert "world" not in caplog.text
+
+
+async def test_the_limits_route_takes_a_window_and_refuses_a_bad_one(manager) -> None:
+    _, token = await dispatch(manager)
+    async with worker_client(manager, token) as client:
+        good = await client.post(
+            "/worker/limits",
+            json={"name": "five_hour", "used_pct": 85.0, "resets_at": "2099-01-02T03:04:00+00:00"},
+        )
+        other = await client.post("/worker/limits", json={"name": "monthly", "used_pct": 85.0})
+        empty = await client.post("/worker/limits", content=b"[]")
+    # The task is no step of a run, so no run pauses.
+    assert good.json() == {"recorded": True, "paused": False}
+    assert other.status_code == 400 and other.json() == {"error": "bad_request"}
+    assert empty.status_code == 400
 
 
 async def test_the_forwarder_sends_a_get_with_no_body(manager) -> None:

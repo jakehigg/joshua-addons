@@ -32,8 +32,11 @@ branch comes from the task row, never from the report.
 
 The manager also serves the worker side: it mints the task token of each
 task, takes a question from a worker, and wakes the worker that waits for
-the answer. An answer to a task that stopped ``blocked`` or ``timed_out``
-after a push starts a new worker for the same task, on the pushed branch.
+the answer. It also takes each usage limits window that a worker sees; a
+window at or over its ceiling pauses the run of the task, and the task that
+runs goes on to its end (see ``runs``). An answer to a task that stopped
+``blocked`` or ``timed_out`` after a push starts a new worker for the same
+task, on the pushed branch.
 
 ``stop_task`` stops the worker of one task that still runs. The task row
 becomes ``cancelled`` with the reason before the worker goes, so the worker
@@ -95,7 +98,7 @@ from joshua_developer.repos import (
     normalize_repo,
     parse_pr,
 )
-from joshua_developer.runs import Runs
+from joshua_developer.runs import Runs, Window
 from joshua_developer.runtime import Report, Runtime, TaskClock
 from joshua_developer.scan import Finding, ScanUnavailable, scan_diff, scan_disabled
 from joshua_developer.store import (
@@ -1252,6 +1255,19 @@ class Manager:
                 }
             )
             return False
+
+    async def record_rate_limit(self, task_id: str, window: Window) -> bool:
+        """Take one usage limits window that the worker of ``task_id`` saw.
+
+        A window at or over its ceiling pauses the run of the task, so the
+        run starts no next task. The task that runs now is not stopped.
+        Returns True when the run paused. A task without a run changes
+        nothing.
+        """
+        task = self.store.get_task_full(task_id)
+        if task is None:
+            return False
+        return await self.runs.on_rate_limit(task, window)
 
     async def _report_usage(self, task_id: str) -> None:
         """Report the tokens of a task that ended to core, and drop its counts.
