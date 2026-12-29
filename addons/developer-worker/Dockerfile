@@ -19,10 +19,10 @@ FROM python:3.13-slim AS runtime
 # git clones, commits, and pushes the task branch.
 #
 # The session normally does not run the npm CLI. claude-agent-sdk starts the
-# CLI that its wheel bundles (2.1.239 at SDK 0.2.144), and looks on PATH only
-# when that file is missing. The npm CLI, at the pin of joshua-ai core, is
-# that fallback. Node stays for two reasons: the npm CLI needs it, and the model
-# runs the formatter and the tests of a JavaScript project with Bash.
+# CLI that its wheel bundles (2.1.280 at SDK 0.2.158), and looks on PATH only
+# when that file is missing. The npm CLI, at the version of the bundled CLI,
+# is that fallback. Node stays for two reasons: the npm CLI needs it, and the
+# model runs the formatter and the tests of a JavaScript project with Bash.
 #
 # The CLI needs Node 22 or newer, and Debian's nodejs is 20.x, so Node comes
 # from NodeSource. npm 11 blocks install scripts by default; the CLI's
@@ -36,7 +36,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g npm@11.18.0 \
-    && npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.201 \
+    && npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.280 \
     && claude --version
 
 # The validators of a run: pytest, yamllint, helm, kustomize, and
