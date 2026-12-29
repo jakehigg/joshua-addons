@@ -108,6 +108,10 @@ env:
   # JOSHUA_TOKEN_DEVELOPER in the existingSecret.
   TASKS_URL: http://tasks:8000
   CORE_URL: http://joshua-core:8000
+  # The joshua-ai gateway, which gives the content of a wiki page and of a
+  # document to a worker (see References in the addon README). It needs
+  # JOSHUA_TOKEN_DEVELOPER in the existingSecret.
+  GATEWAY_URL: http://joshua-gateway:8000
   # A CA bundle for a git host with a private certificate authority. Mount
   # the file, and give its path. The manager also gives it to each worker.
   # GIT_CA_BUNDLE: /etc/ssl/certs/git-host-ca.pem

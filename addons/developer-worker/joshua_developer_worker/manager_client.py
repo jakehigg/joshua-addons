@@ -126,6 +126,7 @@ class ManagerClient:
         path: str,
         *,
         json: dict[str, Any] | None = None,
+        params: dict[str, str] | None = None,
         content: bytes | None = None,
         http_timeout: httpx.Timeout | None = None,
     ) -> httpx.Response:
@@ -134,7 +135,12 @@ class ManagerClient:
         while True:
             try:
                 response = await self._http.request(
-                    method, path, json=json, content=content, timeout=http_timeout or TIMEOUT
+                    method,
+                    path,
+                    json=json,
+                    params=params,
+                    content=content,
+                    timeout=http_timeout or TIMEOUT,
                 )
             except httpx.TransportError as exc:
                 # A 503 is not tried again: the manager uses it for a reason,
@@ -202,6 +208,18 @@ class ManagerClient:
             if poll_pause_s:
                 await asyncio.sleep(poll_pause_s)
         return None
+
+    async def read_reference(self, uri: str) -> str:
+        """The content of one reference of the task.
+
+        ``uri`` must be in the reference list of the task. The manager
+        answers 404 for every other URI, which raises ManagerError.
+        """
+        response = await self._call("GET", "/worker/reference", params={"uri": uri})
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("content"), str):
+            raise ManagerError(response.status_code, "bad_reference")
+        return data["content"]
 
     async def stop_ask(self) -> int:
         """Tell the manager the worker stopped waiting. Returns the task's paused seconds."""

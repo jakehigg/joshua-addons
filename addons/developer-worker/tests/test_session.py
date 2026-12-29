@@ -52,13 +52,14 @@ def tool_use(name: str, data: dict[str, Any]) -> AssistantMessage:
 
 
 def options_for(tmp_path: Path, manager: FakeManager, clock: Clock) -> Any:
-    asker = session.Asker(manager.client(), clock)
+    client = manager.client()
+    asker = session.Asker(client, clock)
     return session.build_options(
         "system",
         tmp_path,
         "claude-opus-5",
         80,
-        session.ask_server(asker),
+        session.ask_server(asker, session.ReferenceReader(client)),
         effort="high",
         env=session.cli_env(MANAGER_URL, TASK_TOKEN, tmp_path / "home", tmp_path / "cfg"),
         stderr=lambda line: None,
@@ -70,7 +71,11 @@ def test_build_options_holds_the_tools_and_no_settings(
 ) -> None:
     options = options_for(tmp_path, manager, Clock(60))
     assert options.tools == ["Read", "Edit", "Write", "Bash", "Glob", "Grep"]
-    assert options.allowed_tools == [*session.BASE_TOOLS, "mcp__manager__ask"]
+    assert options.allowed_tools == [
+        *session.BASE_TOOLS,
+        "mcp__manager__ask",
+        "mcp__manager__read_reference",
+    ]
     assert set(options.disallowed_tools) == {"WebSearch", "WebFetch"}
     assert options.setting_sources == []
     assert options.permission_mode == "bypassPermissions"
@@ -99,6 +104,7 @@ def test_the_tool_surface_of_the_worker_is_exact(tmp_path: Path, manager: FakeMa
         "Glob",
         "Grep",
         "mcp__manager__ask",
+        "mcp__manager__read_reference",
     }
     assert set(options.disallowed_tools) == {"WebSearch", "WebFetch"}
     assert not {"WebSearch", "WebFetch"} & set(options.tools + options.allowed_tools)
@@ -108,13 +114,27 @@ def test_the_tool_surface_of_the_worker_is_exact(tmp_path: Path, manager: FakeMa
     session.check_options(options)
 
 
+def test_the_session_holds_the_two_tools_of_the_manager_server(
+    tmp_path: Path, manager: FakeManager
+) -> None:
+    """The MCP surface of the session is two tools on the one server."""
+    options = options_for(tmp_path, manager, Clock(60))
+    manager_tools = set(options.allowed_tools) - set(session.BASE_TOOLS)
+    assert manager_tools == {"mcp__manager__ask", "mcp__manager__read_reference"}
+    assert set(session.MANAGER_TOOLS) == manager_tools
+    assert all(name.startswith("mcp__manager__") for name in manager_tools)
+    session.check_options(options)
+
+
 def test_check_options_refuses_a_seventh_tool_or_a_second_server(
     tmp_path: Path, manager: FakeManager
 ) -> None:
     server = options_for(tmp_path, manager, Clock(60)).mcp_servers["manager"]
     for change, message in (
         ({"tools": [*session.BASE_TOOLS, "Task"]}, "only the file tools"),
-        ({"allowed_tools": [*session.BASE_TOOLS, session.ASK_TOOL, "Task"]}, "allows only"),
+        ({"allowed_tools": [*session.BASE_TOOLS, *session.MANAGER_TOOLS, "Task"]}, "allows only"),
+        ({"allowed_tools": [*session.BASE_TOOLS, session.ASK_TOOL]}, "two tools"),
+        ({"allowed_tools": [*session.BASE_TOOLS, session.READ_REFERENCE_TOOL]}, "two tools"),
         ({"mcp_servers": {"manager": server, "other": server}}, "one MCP server"),
         ({"mcp_servers": {}}, "one MCP server"),
         ({"mcp_servers": "/work/mcp.json"}, "one MCP server"),
@@ -221,6 +241,57 @@ async def test_the_ask_tool_returns_at_once_when_nobody_can_be_reached(
     assert manager.polls == 0
     # The question stays open, so a stop reports it.
     assert asker.open_question == "Which port?"
+
+
+async def test_the_read_reference_tool_returns_the_page(manager: FakeManager) -> None:
+    manager.references = {"wiki:wiki/projects/panel-layout.md": "# Panel layout\n\nOne row."}
+    reader = session.ReferenceReader(manager.client())
+    reply = await reader({"uri": "wiki:wiki/projects/panel-layout.md"})
+    assert reply == {"content": [{"type": "text", "text": "# Panel layout\n\nOne row."}]}
+    assert manager.reads == ["wiki:wiki/projects/panel-layout.md"]
+    assert reader.reads == 1
+
+
+async def test_the_read_reference_tool_refuses_a_uri_the_task_does_not_name(
+    manager: FakeManager,
+) -> None:
+    reader = session.ReferenceReader(manager.client())
+    reply = await reader({"uri": "wiki:wiki/other.md"})
+    assert reply["is_error"] is True
+    assert reply["content"][0]["text"] == session.NOT_LISTED
+    assert manager.reads == ["wiki:wiki/other.md"]
+
+
+async def test_the_read_reference_tool_refuses_an_empty_uri(manager: FakeManager) -> None:
+    reply = await session.ReferenceReader(manager.client())({"uri": "  "})
+    assert reply["is_error"] is True
+    assert reply["content"][0]["text"] == session.NO_URI
+    assert manager.reads == []
+
+
+async def test_the_read_reference_tool_after_the_task_ended(manager: FakeManager) -> None:
+    manager.ended = True
+    reply = await session.ReferenceReader(manager.client())({"uri": "wiki:wiki/a.md"})
+    assert reply["is_error"] is True
+    assert "ended" in reply["content"][0]["text"]
+
+
+async def test_the_read_reference_tool_when_the_manager_fails(manager: FakeManager) -> None:
+    reply = await session.ReferenceReader(manager.client(token="wrong"))({"uri": "wiki:wiki/a.md"})
+    assert reply["is_error"] is True
+    assert reply["content"][0]["text"] == session.REFERENCE_NOT_READ
+
+
+async def test_the_read_reference_tool_when_the_manager_is_away(manager: FakeManager) -> None:
+    client = manager.client()
+
+    async def broken(uri: str) -> str:
+        raise httpx.ConnectError("the manager is gone")
+
+    client.read_reference = broken  # type: ignore[method-assign]
+    reply = await session.ReferenceReader(client)({"uri": "wiki:wiki/a.md"})
+    assert reply["is_error"] is True
+    assert reply["content"][0]["text"] == session.REFERENCE_NOT_READ
 
 
 async def test_the_ask_tool_refuses_an_empty_question(manager: FakeManager) -> None:
