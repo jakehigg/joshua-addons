@@ -59,6 +59,20 @@ async def test_running_log_and_report(manager: FakeManager) -> None:
     await client.aclose()
 
 
+async def test_limits_sends_the_window_and_says_when_the_run_paused(
+    manager: FakeManager,
+) -> None:
+    client = manager.client()
+    assert await client.limits("five_hour", 85.0, "2099-01-02T03:04:00+00:00") is False
+    manager.limits_paused = True
+    assert await client.limits("seven_day", 91.0, None) is True
+    assert manager.windows == [
+        {"name": "five_hour", "used_pct": 85.0, "resets_at": "2099-01-02T03:04:00+00:00"},
+        {"name": "seven_day", "used_pct": 91.0, "resets_at": None},
+    ]
+    await client.aclose()
+
+
 async def test_ask_waits_for_the_answer(manager: FakeManager) -> None:
     manager.answer_after_polls = 3
     client = manager.client()

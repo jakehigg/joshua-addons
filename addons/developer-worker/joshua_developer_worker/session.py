@@ -10,6 +10,11 @@ The session runs on a ``Clock``. A watchdog interrupts the session when the
 clock has no time left, and when the manager says that the task ended, as
 after a ``stop_task``. The clock pauses while ``ask`` waits for an answer.
 
+The CLI sends a ``RateLimitEvent`` each time the usage limits change. The
+session sends the 5-hour window and the 7-day window of such an event to
+``POST /worker/limits``, so the manager can pause the run of the task. The
+session itself goes on: a limits window never stops it.
+
 A test aid, not for production: ``JOSHUA_WORKER_FAKE_SESSION=1`` makes
 ``run`` skip the SDK and run a scripted session. The scripted session writes
 ``hello-from-worker.txt`` with the task id, commits it as the person, and
@@ -27,6 +32,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +42,8 @@ from claude_agent_sdk import (
     ClaudeAgentOptions,
     ClaudeSDKClient,
     McpSdkServerConfig,
+    RateLimitEvent,
+    RateLimitInfo,
     ResultMessage,
     TextBlock,
     ToolUseBlock,
@@ -95,6 +103,8 @@ REFERENCE_NOT_READ = (
     "The reference could not be read. Do the parts of the task that do not need it, "
     "and say in your result which page you need."
 )
+# The usage limits windows the manager guards (``runs.WINDOWS``).
+WINDOW_NAMES = ("five_hour", "seven_day")
 DEFAULT_ASK_WAIT_S = 7200.0
 LOG_FLUSH_S = 30.0
 # The watchdog checks the clock this often.
@@ -448,12 +458,60 @@ def parse_structured(value: Any) -> dict[str, Any] | None:
     }
 
 
-async def _consume(client: Any, prompt: str, result: SessionResult, log: SessionLog) -> None:
+def window_of(info: RateLimitInfo) -> dict[str, Any] | None:
+    """The usage limits window of a rate limit event, for the manager, or None.
+
+    The manager guards the 5-hour window and the 7-day window, so an event of
+    another window type, and an event with no utilization, go nowhere.
+    ``resets_at`` is a Unix time in the event and an ISO 8601 string for the
+    manager.
+    """
+    name = info.rate_limit_type
+    if name not in WINDOW_NAMES or not isinstance(info.utilization, int | float):
+        return None
+    resets_at = (
+        datetime.fromtimestamp(info.resets_at, UTC).isoformat()
+        if isinstance(info.resets_at, int | float)
+        else None
+    )
+    return {
+        "name": name,
+        "used_pct": round(float(info.utilization) * 100, 1),
+        "resets_at": resets_at,
+    }
+
+
+async def _send_window(manager: ManagerClient | None, info: RateLimitInfo, log: SessionLog) -> None:
+    """Send one rate limit window to the manager. It never breaks the session."""
+    window = window_of(info)
+    if manager is None or window is None:
+        return
+    try:
+        paused = await manager.limits(**window)
+    except (TaskEnded, ManagerError, httpx.HTTPError) as exc:
+        logger.warning(
+            {"message": "the limits window was not sent", "error_type": type(exc).__name__}
+        )
+        return
+    log.add(f"limits {window['name']} at {window['used_pct']:g} percent")
+    if paused:
+        log.add("the run of this task paused for the limits")
+
+
+async def _consume(
+    client: Any,
+    prompt: str,
+    result: SessionResult,
+    log: SessionLog,
+    manager: ManagerClient | None = None,
+) -> None:
     await client.connect()
     await client.query(prompt)
     parts: list[str] = []
     async for message in client.receive_response():
-        if isinstance(message, AssistantMessage):
+        if isinstance(message, RateLimitEvent):
+            await _send_window(manager, message.rate_limit_info, log)
+        elif isinstance(message, AssistantMessage):
             for block in message.content:
                 if isinstance(block, ToolUseBlock):
                     raw = json.dumps(block.input, default=str, ensure_ascii=False)
@@ -583,11 +641,15 @@ async def run(
     watch_s: float = WATCH_S,
     asker: Asker | None = None,
     fake: str | None = None,
+    manager: ManagerClient | None = None,
 ) -> SessionResult:
     """Run one session until it ends or ``clock`` has no time left.
 
     ``fake`` (``1`` or ``ask``) runs ``run_scripted`` instead of the SDK. It
     is a test aid. When it is None, the SDK session runs.
+
+    With ``manager``, each usage limits window of a rate limit event goes to
+    the manager. Without it, the session sends no window.
 
     Raises TaskEnded when the manager says the task ended, as it does after
     ``stop_task``: the session stops, and the worker pushes nothing and sends
@@ -603,7 +665,10 @@ async def run(
         if clock.remaining() <= 0:
             raise TimeoutError
         await _watchdog(
-            _consume(client, prompt, result, log), clock, watch_s, ended=lambda: log.closed
+            _consume(client, prompt, result, log, manager),
+            clock,
+            watch_s,
+            ended=lambda: log.closed,
         )
     except TimeoutError:
         result.timed_out = True

@@ -53,11 +53,17 @@ configFile:
     work:
       keep_failed: 7
       max_resumes: 2
-    # The limits ceilings of a run (run_project), in percent used. A run
-    # pauses before a task when a window is at or over its ceiling.
+    # The usage limits of a run (run_project), in percent used. A run pauses
+    # when a window is at or over its ceiling: before a task, from the limits
+    # of core, and during a task, from the rate limit events of the worker.
+    # After the window resets, the run becomes active again by itself when
+    # the window is under its resume level. A resume level over the ceiling
+    # of its window counts as the ceiling.
     runs:
       ceiling_five_hour_pct: 80
       ceiling_seven_day_pct: 90
+      resume_five_hour_pct: 40
+      resume_seven_day_pct: 45
     # The credential scan of the push gate. disabled_repos holds the
     # repository patterns whose push is not scanned. Each pattern holds
     # internal repositories only: a pattern that a public pattern admits

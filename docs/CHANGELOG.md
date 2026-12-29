@@ -8,6 +8,24 @@ releases, with the images and the packaged chart, are at
 
 ### Added
 
+- `developer`: a run guards its usage limits itself, and it goes on by itself
+  after a limits pause. The run reads the windows before each task, from
+  `GET /v1/limits` of core, and during a task, from the rate limit events of
+  the Claude CLI: the worker sends each 5-hour window and each 7-day window
+  to `POST /worker/limits`. A window at or over its ceiling pauses the run;
+  the task that runs goes on to its end, and no next task starts. The run row
+  holds the window and the time it resets, and a timer in the manager looks
+  at those runs every 5 minutes. After the reset, the run becomes `active`
+  again when the window is under its resume level, and its next task starts.
+  The chat gets one plain line for the pause and one for the start, and the
+  timer costs no model turn. A manager restart does not lose a pause: the
+  timer reads the run rows again at start. A pause by a person (`pause_run`)
+  holds no window, so the timer never starts such a run. The `runs` block of
+  `developer.yaml` gains `resume_five_hour_pct` (default 40) and
+  `resume_seven_day_pct` (default 45). The database upgrades on the next
+  start: it adds the `limits_window` and `limits_reset_at` columns on `runs`.
+  Nothing is dropped. See "The usage limits of a run" in the addon README.
+
 - `developer`: the base worker image holds the validators of a run: `pytest`
   9.1.1, `yamllint` 1.38.0, `helm` 3.16.3, `kustomize` 5.5.0, and
   `kubeconform` 0.6.7 with the schemas of Kubernetes 1.31.0. So a task can

@@ -640,8 +640,9 @@ def build_app(settings: Settings | None = None, stub_delay_s: float | None = 1.0
     """Build the addon's ASGI app: the MCP routes plus the auth wrapper.
 
     The manager starts here, before the first request. The app lifespan
-    watches the workers that still run again, and sends the reports of the
-    tasks whose worker is gone.
+    watches the workers that still run again, sends the reports of the
+    tasks whose worker is gone, and starts the resume timer of the runs that
+    wait for a usage limits reset.
     ``host="0.0.0.0"`` turns off the SDK's loopback-only DNS-rebinding guard:
     a caller reaches this addon by its cluster or compose hostname, never by
     ``localhost``, and the guard would otherwise reject every real request.
@@ -659,12 +660,16 @@ def build_app(settings: Settings | None = None, stub_delay_s: float | None = 1.0
             await manager.reattach_workers()
             await manager.send_recovered_reports()
             sweeper = asyncio.create_task(manager.sweep_forever())
+            # The runs that wait for a limits reset: the timer reads them
+            # from the store, so a restart does not lose a pause.
+            limits = asyncio.create_task(manager.runs.watch_limits_forever())
             try:
                 yield
             finally:
-                sweeper.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await sweeper
+                for job in (sweeper, limits):
+                    job.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await job
 
     inner.router.lifespan_context = lifespan
     return BearerAuthMiddleware(inner, settings)

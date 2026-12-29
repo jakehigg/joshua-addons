@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
+import logging
 import re
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -17,6 +21,7 @@ from joshua_developer.origin import WORKSPACE_META_KEY
 from joshua_developer.runs import (
     TasksClient,
     TasksError,
+    Window,
     append_note,
     brief_of,
 )
@@ -27,6 +32,11 @@ from joshua_developer.store import TaskStore
 REPO = "github.com/example-home/app"
 WORKSPACE = "6f1c2d1e-0b1a-4c55-9d7e-2f3a4b5c6d7e"
 G1, G2 = str(uuid.uuid4()), str(uuid.uuid4())
+# The reset time of a limits window: after the clock of any test run.
+RESET = datetime(2099, 1, 2, 3, 4, tzinfo=UTC)
+RESET_AT = RESET.isoformat()
+PAST_AT = datetime(2000, 1, 1, tzinfo=UTC).isoformat()
+MINUTE = timedelta(minutes=1)
 
 
 class FakeServices:
@@ -351,7 +361,8 @@ async def test_the_ceiling_pauses_and_unknown_runs(settings, services, limits, p
     assert (manager.store.get_run(run_id)["status"] == "paused") is paused  # type: ignore[index]
     if paused:
         [event] = services.events
-        assert "limit" in event["text"] and "verbatim" not in event
+        # The pause line costs no model turn.
+        assert "limit" in event["text"] and event["verbatim"] is True
         assert manager.store.count_active_tasks() == 0
     else:
         assert current(manager, run_id)["tasks_task_number"] == 2
@@ -389,6 +400,217 @@ async def test_the_ceilings_come_from_developer_yaml(settings, services) -> None
     run_id = await started(manager, services)
     await finish(manager, run_id)
     assert manager.store.get_run(run_id)["status"] == "paused"  # type: ignore[index]
+
+
+# --- the resume timer ------------------------------------------------------
+
+
+def limits_answer(used_pct: float, name: str = "five_hour", resets_at: str = RESET_AT) -> Any:
+    return httpx.Response(
+        200,
+        json={"available": True, name: {"used_pct": used_pct, "resets_at": resets_at}},
+    )
+
+
+async def paused_by_the_limits(manager, services, resets_at: str = RESET_AT) -> str:
+    """A run with task #1 done and the 5-hour window over its ceiling."""
+    services.limits = limits_answer(85, resets_at=resets_at)
+    run_id = await started(manager, services)
+    await finish(manager, run_id)
+    run = manager.store.get_run(run_id)
+    assert run is not None
+    assert run["status"] == "paused" and run["limits_window"] == "five_hour"
+    assert run["limits_reset_at"] == resets_at
+    return run_id
+
+
+def test_a_resume_level_over_the_ceiling_counts_as_the_ceiling(settings, services) -> None:
+    config = {"runs": {"ceiling_five_hour_pct": 50, "resume_five_hour_pct": 90}}
+    manager = make_manager(
+        make_settings(
+            settings.data_dir, config=config, **_notify(settings), core_url="http://core:8000"
+        )
+    )
+    assert manager.runs.resume_level_of("five_hour") == 50
+    assert manager.runs.resume_level_of("seven_day") == 45
+
+
+async def test_a_limits_pause_resumes_after_the_reset(settings, services) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    manager = make_manager(settings)
+    run_id = await paused_by_the_limits(manager, services)
+    services.limits = limits_answer(10)
+    # The run waits while the window is not reset.
+    assert await manager.runs.check_limits_pauses(now=RESET - MINUTE) == []
+    assert manager.store.get_run(run_id)["status"] == "paused"  # type: ignore[index]
+    assert await manager.runs.check_limits_pauses(now=RESET + MINUTE) == [run_id]
+    run = manager.store.get_run(run_id)
+    assert run is not None
+    assert run["status"] == "active" and run["limits_window"] is None
+    assert current(manager, run_id)["tasks_task_number"] == 2
+    line = services.texts(verbatim=True)[-1]
+    assert "is active again" in line and "5-hour" in line and "Task #2 started" in line
+
+
+async def test_a_limits_pause_stays_over_the_resume_level_and_looks_again(
+    settings, services
+) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    manager = make_manager(settings)
+    run_id = await paused_by_the_limits(manager, services)
+    services.limits = limits_answer(60)
+    assert await manager.runs.check_limits_pauses(now=RESET + MINUTE) == []
+    run = manager.store.get_run(run_id)
+    assert run is not None
+    assert run["status"] == "paused" and run["limits_window"] == "five_hour"
+    assert current(manager, run_id)["tasks_task_number"] == 1
+    # The window has room at the next look.
+    services.limits = limits_answer(39)
+    assert await manager.runs.check_limits_pauses(now=RESET + MINUTE) == [run_id]
+    assert manager.store.get_run(run_id)["status"] == "active"  # type: ignore[index]
+
+
+async def test_a_pause_by_a_person_never_resumes_by_itself(settings, services) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    manager = make_manager(settings)
+    run_id = await started(manager, services)
+    await manager.runs.pause(manager.store.get_run(run_id))  # type: ignore[arg-type]
+    services.limits = limits_answer(10)
+    assert manager.store.list_limits_paused_runs() == []
+    assert await manager.runs.check_limits_pauses(now=RESET + MINUTE) == []
+    assert manager.store.get_run(run_id)["status"] == "paused"  # type: ignore[index]
+
+
+async def test_a_person_can_end_the_wait_for_a_reset(settings, services) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    manager = make_manager(settings)
+    run_id = await paused_by_the_limits(manager, services)
+    result = await manager.runs.pause(manager.store.get_run(run_id))  # type: ignore[arg-type]
+    assert "waits for a person now" in result["message"]
+    services.limits = limits_answer(10)
+    assert await manager.runs.check_limits_pauses(now=RESET + MINUTE) == []
+    assert manager.store.get_run(run_id)["status"] == "paused"  # type: ignore[index]
+
+
+async def test_a_rate_limit_event_over_the_ceiling_stops_the_next_task(settings, services) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    manager = make_manager(settings)
+    run_id = await started(manager, services)
+    task = current(manager, run_id)
+    window = Window(name="five_hour", used_pct=85.0, resets_at=RESET)
+    assert await manager.record_rate_limit(task["task_id"], window) is True
+    run = manager.store.get_run(run_id)
+    assert run is not None
+    assert run["status"] == "paused" and run["limits_window"] == "five_hour"
+    assert run["limits_reset_at"] == RESET_AT
+    # The task that runs is not killed.
+    assert current(manager, run_id)["status"] == task["status"]
+    assert manager.store.count_active_tasks() == 1
+    line = services.texts(verbatim=True)[-1]
+    assert "85 percent" in line and "the ceiling is 80" in line and RESET_AT[:16] in line
+    # Its report starts no next task.
+    await finish(manager, run_id)
+    assert manager.store.count_active_tasks() == 0
+    assert current(manager, run_id)["tasks_task_number"] == 1
+    # A run that is not active, and a task that is gone, pause nothing.
+    assert await manager.record_rate_limit(task["task_id"], window) is False
+    assert await manager.record_rate_limit("nope", window) is False
+
+
+async def test_a_rate_limit_event_under_the_ceiling_changes_nothing(settings, services) -> None:
+    services.add(1, "One")
+    manager = make_manager(settings)
+    run_id = await started(manager, services)
+    task = current(manager, run_id)
+    window = Window(name="five_hour", used_pct=79.0, resets_at=RESET)
+    assert await manager.record_rate_limit(task["task_id"], window) is False
+    assert manager.store.get_run(run_id)["status"] == "active"  # type: ignore[index]
+    assert services.events == []
+
+
+async def test_the_resume_timer_is_restored_after_a_restart(settings, services) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    first = make_manager(settings)
+    run_id = await paused_by_the_limits(first, services)
+    first.store.close()
+    # A new manager reads the pause from the run row of the same database.
+    again = make_manager(settings)
+    [row] = again.store.list_limits_paused_runs()
+    assert row["run_id"] == run_id and row["limits_reset_at"] == RESET_AT
+    services.limits = limits_answer(10)
+    assert await again.runs.check_limits_pauses(now=RESET + MINUTE) == [run_id]
+    assert again.store.get_run(run_id)["status"] == "active"  # type: ignore[index]
+    assert current(again, run_id)["tasks_task_number"] == 2
+
+
+async def test_the_timer_looks_at_the_runs_until_it_is_cancelled(settings, services) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    manager = make_manager(settings)
+    run_id = await paused_by_the_limits(manager, services, resets_at=PAST_AT)
+    services.limits = limits_answer(10, resets_at=PAST_AT)
+    timer = asyncio.create_task(manager.runs.watch_limits_forever(interval_s=0))
+    for _ in range(200):
+        await asyncio.sleep(0)
+        if manager.store.get_run(run_id)["status"] == "active":  # type: ignore[index]
+            break
+    timer.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await timer
+    assert manager.store.get_run(run_id)["status"] == "active"  # type: ignore[index]
+
+
+async def test_a_limits_check_that_fails_leaves_the_run_paused(settings, services) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    manager = make_manager(settings)
+    run_id = await paused_by_the_limits(manager, services)
+    services.limits = limits_answer(10)
+    services.tasks_error = httpx.ConnectError("refused")
+    assert await manager.runs.check_limits_pauses(now=RESET + MINUTE) == []
+    run = manager.store.get_run(run_id)
+    assert run is not None
+    # The run keeps its window, so the next look takes it up again.
+    assert run["status"] == "paused" and run["limits_window"] == "five_hour"
+    services.tasks_error = None
+    assert await manager.runs.check_limits_pauses(now=RESET + MINUTE) == [run_id]
+    assert manager.store.get_run(run_id)["status"] == "active"  # type: ignore[index]
+
+
+async def test_a_limits_check_that_raises_is_logged(
+    settings, services, monkeypatch, caplog
+) -> None:
+    services.add(1, "One")
+    services.add(2, "Two")
+    manager = make_manager(settings)
+    run_id = await paused_by_the_limits(manager, services)
+
+    async def boom() -> None:
+        raise RuntimeError("core is broken")
+
+    monkeypatch.setattr(manager.runs, "read_limits", boom)
+    with caplog.at_level(logging.ERROR):
+        assert await manager.runs.check_limits_pauses(now=RESET + MINUTE) == []
+    assert manager.store.get_run(run_id)["status"] == "paused"  # type: ignore[index]
+    assert "the limits check failed" in caplog.text
+
+
+def test_a_window_that_reset_or_is_unknown_has_room(settings, services) -> None:
+    manager = make_manager(settings)
+    after_reset = Window(name="five_hour", used_pct=99.0, reset=True)
+    assert manager.runs.is_over(after_reset) is False
+    assert manager.runs.has_room(after_reset) is True
+    assert after_reset.percent == "99" and "does not give" in after_reset.when
+    unknown = Window(name="seven_day")
+    assert manager.runs.is_over(unknown) is False
+    assert manager.runs.has_room(unknown) is True
+    assert unknown.percent == "unknown"
 
 
 async def test_blocked_tasks_pause_the_run(settings, services) -> None:
@@ -733,6 +955,32 @@ def test_append_note() -> None:
     assert append_note(None, "x") == "x"
     assert append_note("  ", "x") == "x"
     assert append_note("a\n", "x") == "a\nx"
+
+
+@pytest.mark.parametrize("value", ["", "   ", "not a time", 7, None])
+def test_a_reset_time_that_is_not_a_time_is_none(value) -> None:
+    assert runs.reset_time(value) is None
+
+
+def test_a_reset_time_with_no_offset_is_utc() -> None:
+    assert runs.reset_time(" 2099-01-02T03:04:00 ") == RESET
+    assert runs.reset_time(RESET_AT) == RESET
+
+
+def test_windows_of_reads_the_answer_of_core() -> None:
+    five, seven = runs.windows_of(
+        {
+            "available": True,
+            "five_hour": {"used_pct": True, "reset": True},
+            "seven_day": {"used_pct": 12.5, "resets_at": RESET_AT},
+        }
+    )
+    # A percent that is not a number is unknown.
+    assert five.name == "five_hour" and five.used_pct is None and five.reset is True
+    assert seven.used_pct == 12.5 and seven.resets_at == RESET and seven.reset is False
+    assert runs.windows_of({"available": True}) == []
+    assert runs.windows_of({"available": False, "five_hour": {"used_pct": 90}}) == []
+    assert runs.windows_of("nope") == []
 
 
 @pytest.mark.parametrize(

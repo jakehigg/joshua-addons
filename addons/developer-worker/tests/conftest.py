@@ -114,6 +114,9 @@ class FakeManager:
     running: bool = False
     reports: list[dict[str, Any]] = field(default_factory=list)
     logs: list[str] = field(default_factory=list)
+    # The usage limits windows the worker sent, and the answer to each one.
+    windows: list[dict[str, Any]] = field(default_factory=list)
+    limits_paused: bool = False
     questions: list[str] = field(default_factory=list)
     polls: int = 0
     unauthorized: int = 0
@@ -198,6 +201,12 @@ class FakeManager:
             self.logs.append((await request.json())["text"])
             return JSONResponse({"appended": True})
 
+        async def limits(request: Request) -> Response:
+            if (refused := self._check(request)) is not None:
+                return refused
+            self.windows.append(await request.json())
+            return JSONResponse({"recorded": True, "paused": self.limits_paused})
+
         async def save_bundle(request: Request) -> Response:
             if (refused := self._check(request)) is not None:
                 return refused
@@ -226,6 +235,7 @@ class FakeManager:
                 Route("/worker/answer", answer, methods=["GET"]),
                 Route("/worker/reference", reference, methods=["GET"]),
                 Route("/worker/log", log, methods=["POST"]),
+                Route("/worker/limits", limits, methods=["POST"]),
             ]
         )
 

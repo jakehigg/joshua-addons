@@ -135,8 +135,9 @@ How a run goes:
      model turn.
    - The next task is in another task group (a phase): the run pauses, and
      Joshua gets a model turn: "Phase `<name>` done". Say `resume` to go on.
-   - A limits window is at or over its ceiling: the run pauses, and Joshua
-     gets a model turn.
+   - A limits window is at or over its ceiling: the run pauses for the
+     limits, and the chat gets one plain line. See
+     [The usage limits of a run](#the-usage-limits-of-a-run).
    - Else the next task starts as a `develop` on the same branch. The step
      adds "dispatched as developer task `<id>` on `<branch>`" to its notes,
      and sends a verbatim line to the chat: `✓ #3 Title — next: #4 Title`.
@@ -162,11 +163,54 @@ ceilings. It also restarts an `active` run whose task a manager restart
 ended.
 
 Set `TASKS_URL` for the tasks addon and `CORE_URL` for joshua-ai core (see
-"Environment"). Without `TASKS_URL`, `run_project` returns `tasks_not_configured`.
-Without `CORE_URL`, the limits are unknown, and a run goes on. A window that
-core cannot give is unknown too. The ceilings are the `runs` block of
-`developer.yaml`: `ceiling_five_hour_pct` (default 80) and
-`ceiling_seven_day_pct` (default 90).
+"Environment"). Without `TASKS_URL`, `run_project` returns
+`tasks_not_configured`.
+
+### The usage limits of a run
+
+A run guards the usage limits itself. It knows two windows: the 5-hour window
+and the 7-day window. Each window has a ceiling and a resume level, in percent
+used. They are the `runs` block of `developer.yaml`:
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `ceiling_five_hour_pct` | 80 | The run pauses at or over this percent of the 5-hour window. |
+| `ceiling_seven_day_pct` | 90 | The run pauses at or over this percent of the 7-day window. |
+| `resume_five_hour_pct` | 40 | The run goes on under this percent of the 5-hour window. |
+| `resume_seven_day_pct` | 45 | The run goes on under this percent of the 7-day window. |
+
+A resume level over the ceiling of its window counts as the ceiling.
+
+The run reads the windows at two times:
+
+- Before it starts a task, from `GET /v1/limits` of core.
+- During a task, from the rate limit events of the Claude CLI. The worker
+  sends each 5-hour window and each 7-day window of such an event to
+  `POST /worker/limits` of the manager.
+
+A window at or over its ceiling pauses the run for the limits. The task that
+runs now goes on to its end, and the step starts no next task. The chat gets
+one plain line with the window, the percent, and the reset time. The line
+costs no model turn.
+
+The run row holds the window and its reset time. A timer in the manager looks
+at those runs every 5 minutes. After the reset time, it reads the limits
+again:
+
+- The window is under its resume level, or core gives no window: the run
+  becomes `active`, its next task starts, and the chat gets one plain line.
+- The window is still at or over its resume level: the run stays paused, and
+  the next look takes it up again.
+- The next task does not start, because of a lock or because the tasks addon
+  is away: the run keeps its window, and the next look takes it up again.
+
+The timer costs no model turn, and a manager restart does not lose it: the
+state is on the run row, and the timer reads the rows again at start.
+
+A pause by a person (`pause_run`) holds no window, so the timer never starts
+such a run. `pause_run` on a run that waits for a reset ends the wait: the run
+then waits for a person. Without `CORE_URL`, the limits are unknown, and a run
+goes on. A window that core cannot give is unknown too.
 
 ## Workspaces
 
@@ -516,9 +560,11 @@ worker:                            # the limits of one worker
 work:                              # the work directories. See "The work directories".
   keep_failed: 7                   # days a kept work directory stays
   max_resumes: 2                   # resumes of one task. See "Resuming a task that ran out".
-runs:                              # the limits ceilings of a run, in percent used. See "Development auto-run".
-  ceiling_five_hour_pct: 80
+runs:                              # the usage limits of a run, in percent used. See "The usage limits of a run".
+  ceiling_five_hour_pct: 80        # the run pauses at or over this percent
   ceiling_seven_day_pct: 90
+  resume_five_hour_pct: 40         # the run goes on under this percent, after the reset
+  resume_seven_day_pct: 45
 scan:                              # the credential scan of the push gate
   disabled_repos:                  # patterns whose push is not scanned; each one is internal
     - git.example.net/platform/*   # See "The credential scan of an internal repository".

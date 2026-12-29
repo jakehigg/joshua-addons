@@ -186,6 +186,19 @@ class ManagerClient:
         response = await self._call("POST", "/worker/log", json={"text": text})
         return bool(response.json().get("appended", False))
 
+    async def limits(self, name: str, used_pct: float, resets_at: str | None) -> bool:
+        """Tell the manager one usage limits window that the session saw.
+
+        Returns True when the window paused the run of the task. The task
+        that runs goes on to its end in both cases.
+        """
+        response = await self._call(
+            "POST",
+            "/worker/limits",
+            json={"name": name, "used_pct": used_pct, "resets_at": resets_at},
+        )
+        return bool(response.json().get("paused", False))
+
     async def ask(self, question: str, wait_s: float, poll_pause_s: float = 0.0) -> str | None:
         """Ask the person's assistant a question and wait for the answer.
 
