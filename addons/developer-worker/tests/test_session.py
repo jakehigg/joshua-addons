@@ -21,6 +21,7 @@ from conftest import (
 )
 from joshua_developer_worker import git, session
 from joshua_developer_worker.clock import Clock
+from joshua_developer_worker.manager_client import TaskEnded
 
 STRUCTURED = {
     "summary": "Added hello.txt.",
@@ -529,6 +530,36 @@ async def test_the_watchdog_stops_the_session_at_the_budget(
     assert result.timed_out is True
     assert made[0].interrupted
     assert time.monotonic() - started < 2
+
+
+async def test_the_watchdog_stops_the_session_when_the_task_ended(
+    tmp_path: Path, manager: FakeManager
+) -> None:
+    """A ``stop_task`` ends the task, so the session stops and nothing is reported."""
+    options = options_for(tmp_path, manager, Clock(60))
+    made: list[FakeSDKClient] = []
+
+    async def stopped(_: FakeSDKClient) -> None:
+        # The person stops the task while the session runs.
+        manager.ended = True
+        await asyncio.sleep(3600)
+
+    log = session.SessionLog(manager.client())
+    started = time.monotonic()
+    with pytest.raises(TaskEnded):
+        await session.run(
+            options,
+            "go",
+            Clock(30),
+            log=log,
+            client_factory=fake_factory([tool_use("Read", {"file_path": "a.py"}), stopped], made),
+            flush_s=0.01,
+            watch_s=0.01,
+        )
+    assert time.monotonic() - started < 2
+    assert made[0].interrupted and made[0].disconnected
+    assert log.closed is True
+    assert manager.reports == []
 
 
 async def test_the_watchdog_waits_while_the_clock_is_paused(

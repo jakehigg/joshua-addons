@@ -72,6 +72,7 @@ async def test_one_job_has_the_fields_the_viewer_reads(app) -> None:
         "workspace": "ws-7",
         "question": None,
         "question_at": None,
+        "reason": None,
         "tokens": 1234,
         "cost": 0.5,
     }

@@ -39,8 +39,9 @@ pushes one branch, sends one report, and stops.
 | `develop(repo, brief, base_branch?, branch?, persona?, notify?, refs?, references?)` | Starts a task. Returns `task_id`, `persona`, and `status` at once. `refs` is a list of up to 5 reference repositories that the worker can read (see [Reference repositories](#reference-repositories)). `references` is a list of up to 20 pages of the task (see [References](#references)). |
 | `rework(repo, feedback, pr?, branch?, persona?, notify?, refs?, references?)` | Starts a task on the source branch of a pull request. `pr` is a number or a URL. On a `git` host, give `branch` and not `pr`. `refs` and `references` are the same as for `develop`. |
 | `answer(task_id, text)` | Gives a waiting worker the answer to its question. On a task that stopped `blocked` or `timed_out` after a push, starts a new worker that continues on the branch. |
-| `resume(task_id, note?, persona?, references?)` | Starts one new worker for a task that ran out of turns or out of time. The worker continues from the checkout in the work directory of the task (see [Resuming a task that ran out](#resuming-a-task-that-ran-out)). `references` is a new reference list for the task (see [References](#references)). |
-| `task_status(task_id)` | The status, the branch, the base branch, the diff summary, the scan result, the cost, the summary, the open question, the resumes, and `resumable`. `pr_url` and `pr_number` name the pull request that a `rework` works on; a `develop` task has none. |
+| `resume(task_id, note?, persona?, references?)` | Starts one new worker for a task that ran out of turns or out of time, or that a `stop_task` stopped. The worker continues from the checkout in the work directory of the task (see [Resuming a task that ran out](#resuming-a-task-that-ran-out)). `references` is a new reference list for the task (see [References](#references)). |
+| `stop_task(task_id, reason?)` | Stops the worker of one task that still runs, so it spends no more tokens. The task ends `cancelled` with the reason (see [Stopping a task](#stopping-a-task)). |
+| `task_status(task_id)` | The status, the branch, the base branch, the diff summary, the scan result, the cost, the summary, the open question, `cancel_reason`, the resumes, and `resumable`. `pr_url` and `pr_number` name the pull request that a `rework` works on; a `develop` task has none. |
 | `task_output(task_id)` | The full report and the session log. |
 | `list_tasks(limit?)` | The recent tasks of the person, newest first. `limit` is 1 to 100, default 10. |
 | `get_settings()` | The git name, the git email, the default persona, and the chat for reports. |
@@ -61,9 +62,9 @@ and tells the model to do the work that does not need the answer, and to
 set `blocked` with the question.
 
 The status of a task is `dispatched`, `running`, `success`, `failed`,
-`blocked`, or `timed_out`. A task is `dispatched` until its worker reads its
-brief, and `running` after that. `repo` is a URL or `host/owner/name`, such as
-`github.com/owner/name`.
+`blocked`, `timed_out`, or `cancelled`. A task is `dispatched` until its
+worker reads its brief, and `running` after that. `repo` is a URL or
+`host/owner/name`, such as `github.com/owner/name`.
 
 A call that breaks a rule gets `status: rejected`, a `reason`, and a
 `message`. The reasons are `invalid_arguments`, `repo_not_allowed`,
@@ -100,9 +101,12 @@ A call that breaks a rule gets `status: rejected`, a `reason`, and a
   of the task (see [When a push fails](#when-a-push-fails)). `task_output` shows the reports of the earlier workers in
   `history`.
 - `resume` on a `failed` or `timed_out` task that ran out of turns or out of
-  time starts one new worker on the work it left (see [Resuming a task that
-  ran out](#resuming-a-task-that-ran-out)). `work.max_resumes` caps the
-  resumes of one task.
+  time, or on a `cancelled` task, starts one new worker on the work it left
+  (see [Resuming a task that ran out](#resuming-a-task-that-ran-out)).
+  `work.max_resumes` caps the resumes of one task.
+- `stop_task` on a `dispatched` or `running` task stops its worker (see
+  [Stopping a task](#stopping-a-task)). On a task that ended already, it
+  changes nothing.
 - A manager restart does not end a task whose worker still runs. See
   [What a restart does to a running task](#what-a-restart-does-to-a-running-task).
 
@@ -151,9 +155,11 @@ cost a model turn for each task. Each verbatim line and each model turn
 carries the `workspace` of the run, when the run has one.
 
 `pause_run` and `stop_run` let the task that runs now go on to its end. The
-step then marks it done, and starts no next task. `resume_run` makes a paused
-run `active` and starts its next task. It does not check the ceilings. It also
-restarts an `active` run whose task a manager restart ended.
+step then marks it done, and starts no next task. To stop that task too, call
+`stop_task` on it: a stop starts no next task of the run. `resume_run` makes
+a paused run `active` and starts its next task. It does not check the
+ceilings. It also restarts an `active` run whose task a manager restart
+ended.
 
 Set `TASKS_URL` for the tasks addon and `CORE_URL` for joshua-ai core (see
 "Environment"). Without `TASKS_URL`, `run_project` returns `tasks_not_configured`.
@@ -190,11 +196,12 @@ bearer reads the jobs of every person, and a person bearer reads their own.
   and a name that is not a status matches no job. `limit` caps the count, and
   the route caps it at 200.
 - Each job holds `id`, `kind`, `project`, `branch`, `status`, `started_at`,
-  `notify_channel`, `workspace`, `question`, `question_at`, `tokens`, and
-  `cost`. The newest job is first.
+  `notify_channel`, `workspace`, `reason`, `question`, `question_at`,
+  `tokens`, and `cost`. The newest job is first.
 - `question` is the open question of the job, and `question_at` is the time
   the job started to wait for the answer. A job with no question has `null`
   in both.
+- `reason` is why a `stop_task` stopped the job. Each other job has `null`.
 - `notify_channel` is `workspace:<id>` for a job that a workspace dispatched,
   and the chat of the job for each other one.
 - The answer carries no brief, no feedback, no report, no session log, no
@@ -370,8 +377,10 @@ with the `JOSHUA_TOKEN_DEVELOPER` bearer: the kind `developer`, the task id
 as the worker name and as the row reference, the model of the last call, the
 number of calls, and the four counts. The usage page of joshua-ai then counts
 the work of the developer addon beside the chat turns. Every task that made a
-model call reports, a failed and a timed-out task included. A task that made
-no model call reports nothing.
+model call reports, a failed, a timed-out, and a cancelled task included. A
+task that made no model call reports nothing. A `stop_task` writes the counts
+of the task into its row before the report, so `task_status` gives the tokens
+that the task spent before the stop.
 
 Without `CORE_URL`, nothing is reported, and the manager logs it one time for
 each task. Core keeps one row for each writer and reference, so a report that
@@ -945,6 +954,30 @@ not lose the commits:
 When the bundle cannot be made or sent, the error says that the commits are
 lost, and `answer` returns `not_resumable`.
 
+## Stopping a task
+
+A task that another task replaced, or that goes the wrong way, spends tokens
+until it ends. `stop_task(task_id, reason?)` stops it.
+
+1. The task row becomes `cancelled` with the reason. From that moment the
+   manager refuses every call of the worker: the worker gets no more work, the
+   Claude forwarder refuses each model call, and the git tunnel refuses a
+   push.
+2. The manager stops the worker in the runtime. With Docker, it kills and
+   removes the container. With Kubernetes, it deletes the Job and waits up to
+   60 seconds for the pod to go. A worker that is gone already, or a
+   runtime that gives an error, is a warning only: the task stays `cancelled`,
+   and the worker can spend nothing more.
+3. The answer holds `reason`, `worker_stopped`, `input_tokens`,
+   `output_tokens`, and `resumable`. `task_status` gives the same reason in
+   `cancel_reason`, and the jobs route gives it in `reason`.
+4. The call pushes nothing. The work directory of the task and each commit in
+   it stay, so `resume` takes the task up again.
+
+A `stop_task` on a task that ended already changes nothing. The answer has
+`stopped: false` and names the status of the task. A `cancelled` task is not a
+failed task: the status says that a person stopped it.
+
 ## Resuming a task that ran out
 
 A big task can use every turn of its persona, or all of its time, before the
@@ -957,7 +990,8 @@ task one more worker, instead of a new task with a new session.
 2. Its brief holds the original brief, the summary and the error of the
    worker before it, the `note` when the call has one, and the instruction to
    read the state of the checkout, commit what is not committed, and go on
-   from there. It never starts the task over.
+   from there. It never starts the task over. For a `cancelled` task, the
+   brief also holds why the person stopped it.
 3. The work stays in one task: the report of the earlier worker goes into
    `history`, which `task_output` returns, and the status, the cost, and the
    commit of the task are written in place.
@@ -969,10 +1003,10 @@ task one more worker, instead of a new task with a new session.
 log, and `resumes`, the count of the resumes so far. A task takes a resume
 when:
 
-- its status is `failed` or `timed_out`;
-- it ended at the turn limit, at the session timeout, or with its worker
-  gone, and not from a refusal, a rejected call, or a failed push, which
-  `answer` already takes;
+- its status is `failed`, `timed_out`, or `cancelled`;
+- it ended at the turn limit, at the session timeout, with its worker gone,
+  or with a `stop_task`, and not from a refusal, a rejected call, or a failed
+  push, which `answer` already takes;
 - its work directory still holds a checkout;
 - it has fewer than `work.max_resumes` resumes (default 2).
 
@@ -1049,8 +1083,8 @@ With kept storage, the manager has the storage mounted at
    task.
 2. **Nothing is deleted while a task is not successful.** The manager deletes
    the directory of a task only when the task ends `success`. A task that
-   ends `failed`, `blocked`, or `timed_out`, or that a manager restart
-   failed, keeps its directory and its commits.
+   ends `failed`, `blocked`, `timed_out`, or `cancelled`, or that a manager
+   restart failed, keeps its directory and its commits.
 3. A resumed task keeps its directory. A new task of the same person, for
    the same repository and branch as a kept task, takes the directory of the
    newest such task. The worker then finds the checkout in `/work`, fetches,

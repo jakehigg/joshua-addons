@@ -67,6 +67,16 @@ releases, with the images and the packaged chart, are at
   corrected page: correct the URI, and resume the task. A `resume` with no
   `references` keeps the list of the task.
 
+- `developer`: `stop_task(task_id, reason?)` stops the worker of one task, so
+  a task that is not wanted spends no more tokens. The task ends `cancelled`
+  with the reason, which `task_status` gives in `cancel_reason` and the jobs
+  route gives in `reason`. A cancelled task is not a failure. The call pushes
+  nothing, and the work directory and the commits of the task stay, so
+  `resume` takes the task up again. The answer holds the tokens that the task
+  spent before the stop. A `stop_task` on a task that ended already changes
+  nothing. The database adds the `cancel_reason` column on `tasks` at the
+  next start. See "Stopping a task" in the addon README.
+
 ### Changed
 
 - `developer`: the worker image runs Claude Code CLI 2.1.280. The worker

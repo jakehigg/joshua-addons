@@ -31,6 +31,7 @@ async def test_the_tool_list_is_final(app) -> None:
         "run_status",
         "set_settings",
         "stop_run",
+        "stop_task",
         "task_output",
         "task_status",
     ]

@@ -53,6 +53,8 @@ only when it is still missing.
 After a manager restart, ``reattach`` finds the container of an active task
 by its name and labels, and a new supervisor watches it. ``remove_orphans``
 then removes the containers of this instance that no supervisor watches.
+``stop`` finds the container of one task by its name too, and kills and
+removes it.
 
 A supervisor watches each container. When the container exits and the task
 has no report, it records the report that the worker wrote to its log
@@ -362,6 +364,24 @@ class DockerRuntime:
             return False
         logger.info({"message": "worker reattached", "task_id": task["task_id"], "container": name})
         self._watch(task, container)
+        return True
+
+    async def stop(self, task: dict[str, Any]) -> bool:
+        """Kill and remove the container of ``task``. False when no container is there.
+
+        The supervisor of the container finds it gone on its next poll. The
+        task row is final before the stop, so the supervisor records no
+        report for it.
+        """
+        name = worker_name(task)
+        try:
+            container = await asyncio.to_thread(self.client.containers.get, name)
+        except NotFound:
+            return False
+        await asyncio.to_thread(_kill, container)
+        await asyncio.to_thread(_remove, container)
+        self._watched.discard(name)
+        logger.info({"message": "worker stopped", "task_id": task["task_id"], "container": name})
         return True
 
     async def _supervise(

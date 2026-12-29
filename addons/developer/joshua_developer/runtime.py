@@ -1,8 +1,9 @@
 """The runtime: what starts a worker for a task.
 
-A runtime starts one worker for one task and counts the workers that still
-run. The worker, or the runtime for it, tells the manager what happens
-through a ``Reporter``: the task runs, and later its report arrives.
+A runtime starts one worker for one task, counts the workers that still run,
+and stops the worker of one task (``stop``). The worker, or the runtime for
+it, tells the manager what happens through a ``Reporter``: the task runs, and
+later its report arrives.
 
 ``StubRuntime`` starts no container. It marks the task running and records a
 fake successful report after ``delay_s`` seconds, so the whole flow runs
@@ -239,6 +240,15 @@ class Runtime(Protocol):
         """
         ...
 
+    async def stop(self, task: dict[str, Any]) -> bool:
+        """Stop the worker of ``task`` (the full task row) and remove it.
+
+        A runtime addresses a worker by its name, ``worker_name(task)``, as
+        ``reattach`` does. Returns True when a worker was there, and False
+        when none was.
+        """
+        ...
+
     def remove_orphans(self) -> int:
         """Remove every worker whose task is not active. Returns the count."""
         ...
@@ -264,6 +274,13 @@ class StubRuntime:
     async def reattach(self, task: dict[str, Any]) -> bool:
         """A stub worker lives in the manager process, so none is left after a restart."""
         return False
+
+    async def stop(self, task: dict[str, Any]) -> bool:
+        """Forget the stub worker of ``task``, so it records no report."""
+        task_id = task["task_id"]
+        had = task_id in self._active
+        self._active.discard(task_id)
+        return had
 
     def remove_orphans(self) -> int:
         return 0
