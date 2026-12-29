@@ -18,6 +18,55 @@ releases, with the images and the packaged chart, are at
   your own image on it takes their place. See "The base worker image" in the
   addon README.
 
+- `developer`: `develop` and `rework` take `references`, a list of up to 20
+  pages for one task. Each entry is one URI: `wiki:<path>` is a page of the
+  wiki, `document:<path>` is a document, and
+  `repo:<host>/<owner>/<name>:<path>` is one file of the task repository or
+  of a repository in `refs`. So a brief names a page, and does not hold the
+  text of the page. The list is on the task row, and `task_status` shows it.
+  An entry with another scheme, with no path, or with a repository that the
+  task does not clone, is refused. The database upgrades on the next start:
+  it adds the `references` column on `tasks`. Nothing is dropped.
+
+- `developer`: the manager reads the content of one reference for a worker. A
+  `wiki:` reference is one call to the `files` server of the joshua-ai
+  gateway, and a `document:` reference one call to the `documents` server.
+  Each call carries `JOSHUA_TOKEN_DEVELOPER`, the person of the task, and the
+  role `guest`. Set `GATEWAY_URL` for the address of the gateway; without it,
+  those references are not read. A `repo:` reference needs no call: the
+  answer tells the worker to read the file in the clone of the task. The
+  manager holds the content of each pair of a task and a URI for the life of
+  the task, so one task reads one page one time, and no task reads the
+  content of another task. A reference that does not exist gives `uri not
+  found`, and one that the person may not read gives `uri refused`. Neither
+  one fails the task. Content longer than 50000 characters is cut.
+
+- `developer`: the brief of a worker names each reference of its task in
+  `references`, as `{"uri", "label"}`, and holds no content of a page. The
+  worker reads one page with `GET /worker/reference?uri=<uri>` on the worker
+  API, and gets `{"content", "truncated"}`. The route takes the task token of
+  the task. The reference list of the task is the whole allowlist: a URI that
+  the list does not hold gets 404, as the task of another person does. The
+  route only reads.
+
+- `developer`: the session of a worker holds a second tool, `read_reference`.
+  It takes one URI of the reference list of the task and returns the text of
+  that page, through `GET /worker/reference` on the manager with the task
+  token. The prompt of a task with references lists each URI with a short
+  label, and tells the model to read a page instead of writing from memory
+  what it has not read. A task with no references gets no such list. A URI
+  that the list does not hold is refused, and a page that the manager cannot
+  read does not fail the task. The worker still holds the six file tools,
+  the one MCP server `manager`, and no tool of the web: with the two tools
+  of that server, its whole tool surface is eight.
+
+- `developer`: `resume` takes `references`, a new reference list for the
+  task. The new list replaces the list of the task, the brief of the new
+  worker names it, and the manager drops the content of each URI that the new
+  list no longer holds. So a worker that reports a broken reference gets the
+  corrected page: correct the URI, and resume the task. A `resume` with no
+  `references` keeps the list of the task.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull

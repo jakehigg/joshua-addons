@@ -519,6 +519,9 @@ class Settings:
     # None means a run cannot start, and the limits are unknown.
     tasks_url: str | None = None
     core_url: str | None = None
+    # The joshua-ai gateway, which reads the content of a reference (see
+    # ``references``). None means a wiki page and a document are not read.
+    gateway_url: str | None = None
     worker_image: str = ""
     worker_runtime: str = "stub"
     # The Claude token the forwarder puts on each worker request.
@@ -620,7 +623,12 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings:
 
     tasks_url = env.get("TASKS_URL", "").strip() or None
     core_url = env.get("CORE_URL", "").strip() or None
-    for name, value in (("TASKS_URL", tasks_url), ("CORE_URL", core_url)):
+    gateway_url = env.get("GATEWAY_URL", "").strip() or None
+    for name, value in (
+        ("TASKS_URL", tasks_url),
+        ("CORE_URL", core_url),
+        ("GATEWAY_URL", gateway_url),
+    ):
         if value and not value.startswith(("http://", "https://")):
             raise ConfigError(f"{name} must start with http:// or https://")
 
@@ -694,6 +702,7 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings:
         channels_token=channels_token,
         tasks_url=tasks_url,
         core_url=core_url,
+        gateway_url=gateway_url,
         worker_image=worker_image,
         worker_runtime=runtime,
         claude_token=env.get("CLAUDE_CODE_OAUTH_TOKEN", "").strip(),

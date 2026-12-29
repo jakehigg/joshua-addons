@@ -553,7 +553,7 @@ async def _work(
         dest,
         persona.get("model"),
         int(persona.get("max_turns") or DEFAULT_MAX_TURNS),
-        session.ask_server(asker),
+        session.ask_server(asker, session.ReferenceReader(client)),
         effort=persona.get("effort"),
         env=session.cli_env(
             env.manager_url, env.token, env.home, env.config_dir, env.manager_grace_s
