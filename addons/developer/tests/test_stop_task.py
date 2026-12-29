@@ -206,6 +206,19 @@ async def test_a_runtime_that_does_not_stop_the_worker_still_cancels_the_task(
     assert full is not None and full["status"] == "cancelled"
 
 
+async def test_a_cancelled_task_holds_no_reference_content(manager) -> None:
+    task_id = await running_task(manager)
+    other = await running_task(manager, branch="other")
+    # The workers read one page each, so the reader holds one entry for each task.
+    manager.references._content[(task_id, "wiki:/a-page")] = "the text of a page"
+    manager.references._content[(other, "wiki:/a-page")] = "the text of a page"
+
+    await stop(manager, task_id, reason="a better brief came")
+    # The task that a stop ended holds no content; the task that runs keeps its own.
+    assert (task_id, "wiki:/a-page") not in manager.references._content
+    assert manager.references._content[(other, "wiki:/a-page")] == "the text of a page"
+
+
 # --- the spend --------------------------------------------------------------
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from conftest import make_brief
-from joshua_developer_worker import prompt
+from joshua_developer_worker import prompt, session
 
 
 def test_the_prompt_holds_the_base_the_persona_and_the_brief(tmp_path: Path) -> None:
@@ -90,6 +90,35 @@ def test_a_resumed_brief_gets_the_resume_block_before_the_brief(tmp_path: Path) 
     assert "### The answer to the last question" not in text
     bare = prompt.compose(make_brief(tmp_path, resumed=True), None)
     assert "Its note: none. The answer to its question: none." in bare
+
+
+def test_the_references_of_the_task_are_listed_with_the_tool_that_reads_them(
+    tmp_path: Path,
+) -> None:
+    brief = make_brief(
+        tmp_path,
+        references=[
+            {"uri": "wiki:wiki/projects/panel-layout.md", "label": "wiki page panel-layout.md"},
+            {"uri": "document:documents/jake/panel-plan.md", "label": "document panel-plan.md"},
+        ],
+    )
+    text = prompt.compose(brief, None)
+    assert "## References" in text
+    assert "- `wiki:wiki/projects/panel-layout.md`: wiki page panel-layout.md" in text
+    assert "- `document:documents/jake/panel-plan.md`: document panel-plan.md" in text
+    assert session.READ_REFERENCE_TOOL in text
+    assert "do not write from memory what you have not read" in text
+    assert text.index("## The task") < text.index("## References")
+
+
+def test_a_reference_with_no_label_is_listed_by_its_uri(tmp_path: Path) -> None:
+    brief = make_brief(tmp_path, references=[{"uri": "wiki:wiki/a.md", "label": ""}])
+    assert "- `wiki:wiki/a.md`\n" in prompt.references_list_section(brief) + "\n"
+
+
+def test_a_task_with_no_references_has_no_reference_section(tmp_path: Path) -> None:
+    assert "## References" not in prompt.compose(make_brief(tmp_path), None)
+    assert "## References" not in prompt.compose(make_brief(tmp_path, references=[]), None)
 
 
 def test_the_prompt_tells_the_model_to_commit_and_not_push() -> None:

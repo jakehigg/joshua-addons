@@ -201,9 +201,9 @@ async def test_the_ask_tool_in_the_flow(
     askers: list[session.Asker] = []
     real = session.ask_server
 
-    def spy(asker: session.Asker) -> Any:
+    def spy(asker: session.Asker, reader: session.ReferenceReader) -> Any:
         askers.append(asker)
-        return real(asker)
+        return real(asker, reader)
 
     monkeypatch.setattr(session, "ask_server", spy)
 
@@ -220,6 +220,35 @@ async def test_the_ask_tool_in_the_flow(
     assert "mcp__manager__ask" in manager.reports[0]["log"]
 
 
+async def test_the_read_reference_tool_in_the_flow(
+    tmp_path: Path,
+    home: Path,
+    bare_repo: Path,
+    manager: FakeManager,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    readers: list[session.ReferenceReader] = []
+    real = session.ask_server
+    monkeypatch.setattr(session, "ask_server", lambda a, r: readers.append(r) or real(a, r))
+    uri = "wiki:wiki/projects/panel-layout.md"
+    manager.references = {uri: "# Panel layout\n\nOne row of six panels."}
+    manager.brief = make_brief(
+        bare_repo, references=[{"uri": uri, "label": "wiki page panel-layout.md"}]
+    )
+
+    async def read(_: FakeSDKClient) -> AssistantMessage:
+        reply = await readers[0]({"uri": uri})
+        assert reply["content"][0]["text"] == "# Panel layout\n\nOne row of six panels."
+        block = ToolUseBlock(id="t2", name="mcp__manager__read_reference", input={"uri": uri})
+        return AssistantMessage(content=[block], model="m")
+
+    code, made = await run(tmp_path, home, manager, [read, result({"summary": "Read the page."})])
+    assert code == 0
+    assert manager.reads == [uri]
+    assert f"- `{uri}`: wiki page panel-layout.md" in made[0].options.system_prompt
+    assert "mcp__manager__read_reference" in manager.reports[0]["log"]
+
+
 async def test_an_answer_after_the_old_deadline_still_finishes_success(
     tmp_path: Path,
     home: Path,
@@ -229,7 +258,7 @@ async def test_an_answer_after_the_old_deadline_still_finishes_success(
 ) -> None:
     askers: list[session.Asker] = []
     real = session.ask_server
-    monkeypatch.setattr(session, "ask_server", lambda a: askers.append(a) or real(a))
+    monkeypatch.setattr(session, "ask_server", lambda a, r: askers.append(a) or real(a, r))
     # The answer comes after 10 polls of 0.25 s: 2.5 s of wall time.
     manager.answer_after_polls = 10
     manager.poll_delay_s = 0.25
@@ -295,7 +324,7 @@ async def test_timeout_while_a_question_is_open_is_blocked(
 ) -> None:
     askers: list[session.Asker] = []
     real = session.ask_server
-    monkeypatch.setattr(session, "ask_server", lambda a: askers.append(a) or real(a))
+    monkeypatch.setattr(session, "ask_server", lambda a, r: askers.append(a) or real(a, r))
     manager.answer_after_polls = 10_000
     manager.poll_delay_s = 0.01
 
