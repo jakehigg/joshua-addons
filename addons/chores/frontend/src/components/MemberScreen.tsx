@@ -1,9 +1,9 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useParams } from 'react-router-dom'
 import { api, ApiError, ChoreRow, Member, Transaction, YearToDate, formatDate } from '../api'
-import { ytdRows } from '../ytd'
 import Icon from './Icon'
 import LedgerRow from './LedgerRow'
+import YearToDateSection from './YearToDateSection'
 
 // The minimum time that the Done button stays off after a tap. The server's
 // cooldown_seconds makes it longer when the server sends a larger value.
@@ -144,8 +144,6 @@ export default function MemberScreen() {
     return remainingSeconds(choreId) > 0
   }
 
-  const summaryRows = ytdRows(ytd, slug)
-
   if (error) return <div className="kiosk kiosk-message bad">{error}</div>
   if (!member) return <div className="kiosk kiosk-message"><span className="j-spinner" />Loading…</div>
 
@@ -218,19 +216,7 @@ export default function MemberScreen() {
           })}
         </ul>
 
-        {ytd && summaryRows.length > 0 && (
-          <section className="j-stack kiosk-ytd" aria-label="Year to date">
-            <h2 className="j-label">Year to date · {ytd.year}</h2>
-            <ul className="j-list">
-              {summaryRows.map(row => (
-                <li key={row.slug} className={`j-list-row ytd-row ${row.me ? 'me' : ''}`}>
-                  <span className="j-list-main ytd-name">{row.name}</span>
-                  <span className="ytd-xp j-num">{row.earned} XP</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+        <YearToDateSection summary={ytd} className="kiosk-ytd" slug={slug} />
 
         {ledger.length > 0 && (
           <section className="j-stack kiosk-history" aria-label="History">

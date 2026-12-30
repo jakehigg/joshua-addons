@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  api, ApiError, Chore, ChoreRow, FREQUENCY_LABEL, Frequency, Member, Transaction,
+  api, ApiError, Chore, ChoreRow, FREQUENCY_LABEL, Frequency, Member, Transaction, YearToDate,
   formatDate, localToday,
 } from '../api'
 import DatePicker from './DatePicker'
 import Icon from './Icon'
 import LedgerRow from './LedgerRow'
+import YearToDateSection from './YearToDateSection'
 
 const PIN_KEY = 'chores_manager_pin'
 const SLUG_PATTERN = /^[a-z0-9-]{1,32}$/
@@ -56,6 +57,7 @@ export default function ManagerView() {
   const [chores, setChores] = useState<ChoreRow[]>([])
   const [today, setToday] = useState('')
   const [ledger, setLedger] = useState<Transaction[]>([])
+  const [ytd, setYtd] = useState<YearToDate | null>(null)
   const [modal, setModal] = useState<Modal>(null)
   const [error, setError] = useState('')
 
@@ -82,10 +84,12 @@ export default function ManagerView() {
     setError(errorText(e))
   }, [signOut])
 
-  // Load the members again. Keep the selected member if it is still active.
+  // Load the members and the year-to-date summary again. Keep the selected
+  // member if it is still active.
   const refreshMembers = useCallback(async () => {
-    const list = await api.getMembers(true)
+    const [list, summary] = await Promise.all([api.getMembers(true), api.getYearToDate()])
     setMembers(list)
+    setYtd(summary)
     setSelectedSlug(prev => {
       const active = list.filter(m => m.is_active)
       if (prev && active.some(m => m.slug === prev)) return prev
@@ -345,6 +349,8 @@ export default function ManagerView() {
                 })}
               </ul>
             )}
+
+            <YearToDateSection summary={ytd} className="manager-ytd" />
 
             {ledger.length > 0 && (
               <section className="j-stack history">
