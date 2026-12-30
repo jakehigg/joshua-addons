@@ -16,6 +16,11 @@ releases, with the images and the packaged chart, are at
   January 1, 00:00 in `CHORES_TZ`. The new open route `GET
   /api/year-to-date` gives the same figures. The database does not change.
 
+- `chores`: the manager page shows the same **Year to date** summary, above
+  the **History** section. It gives the XP of each active member for this
+  year, with the most XP first. The summary comes again with the members
+  after each change of XP.
+
 - `developer`: a run guards its usage limits itself, and it goes on by itself
   after a limits pause. The run reads the windows before each task, from
   `GET /v1/limits` of core, and during a task, from the rate limit events of
