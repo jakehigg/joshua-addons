@@ -8,6 +8,14 @@ releases, with the images and the packaged chart, are at
 
 ### Added
 
+- `chores`: the kiosk screen shows a **Year to date** summary. It gives the
+  XP that each active member earned since January 1 of the current year, in
+  large type, with the most XP first. A member who earned nothing in the
+  year is in the summary with 0. Earned XP is the sum of the ledger rows
+  that add XP, so a deduction does not lower the total. The year starts at
+  January 1, 00:00 in `CHORES_TZ`. The new open route `GET
+  /api/year-to-date` gives the same figures. The database does not change.
+
 - `developer`: a run guards its usage limits itself, and it goes on by itself
   after a limits pause. The run reads the windows before each task, from
   `GET /v1/limits` of core, and during a task, from the rate limit events of

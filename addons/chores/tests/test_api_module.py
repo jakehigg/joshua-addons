@@ -85,9 +85,10 @@ def test_route_table_guards_only_the_manager_routes() -> None:
     assert ("/transactions", "GET") in by_key
     assert ("/members", "POST") in by_key
     assert ("/chores/{chore_id:int}", "PUT") in by_key
+    assert ("/year-to-date", "GET") in by_key
     open_count = sum(1 for r in routes if r.endpoint.__name__ == "wrapped")
     guarded_count = sum(1 for r in routes if r.endpoint.__name__ == "guarded")
-    assert open_count == 7
+    assert open_count == 8
     assert guarded_count == 8
 
 

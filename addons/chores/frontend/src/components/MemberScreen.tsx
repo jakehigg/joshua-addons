@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useParams } from 'react-router-dom'
-import { api, ApiError, ChoreRow, Member, Transaction, formatDate } from '../api'
+import { api, ApiError, ChoreRow, Member, Transaction, YearToDate, formatDate } from '../api'
+import { ytdRows } from '../ytd'
 import Icon from './Icon'
 import LedgerRow from './LedgerRow'
 
@@ -32,6 +33,7 @@ export default function MemberScreen() {
   const [chores, setChores] = useState<ChoreRow[]>([])
   const [today, setToday] = useState('')
   const [ledger, setLedger] = useState<Transaction[]>([])
+  const [ytd, setYtd] = useState<YearToDate | null>(null)
   const [cooldownMs, setCooldownMs] = useState(CLIENT_COOLDOWN_MS)
   const [cooldowns, setCooldowns] = useState<CooldownState>({})
   const [flash, setFlash] = useState<number | null>(null)
@@ -46,13 +48,15 @@ export default function MemberScreen() {
   const toastId = useRef(0)
 
   const loadLists = useCallback(async (memberSlug: string) => {
-    const [choreList, ledgerList] = await Promise.all([
+    const [choreList, ledgerList, summary] = await Promise.all([
       api.getChores(memberSlug),
       api.getLedger(memberSlug),
+      api.getYearToDate(),
     ])
     setChores(choreList.chores)
     setToday(choreList.today)
     setLedger(ledgerList)
+    setYtd(summary)
   }, [])
 
   const load = useCallback(async () => {
@@ -140,6 +144,8 @@ export default function MemberScreen() {
     return remainingSeconds(choreId) > 0
   }
 
+  const summaryRows = ytdRows(ytd, slug)
+
   if (error) return <div className="kiosk kiosk-message bad">{error}</div>
   if (!member) return <div className="kiosk kiosk-message"><span className="j-spinner" />Loading…</div>
 
@@ -211,6 +217,20 @@ export default function MemberScreen() {
             )
           })}
         </ul>
+
+        {ytd && summaryRows.length > 0 && (
+          <section className="j-stack kiosk-ytd" aria-label="Year to date">
+            <h2 className="j-label">Year to date · {ytd.year}</h2>
+            <ul className="j-list">
+              {summaryRows.map(row => (
+                <li key={row.slug} className={`j-list-row ytd-row ${row.me ? 'me' : ''}`}>
+                  <span className="j-list-main ytd-name">{row.name}</span>
+                  <span className="ytd-xp j-num">{row.earned} XP</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {ledger.length > 0 && (
           <section className="j-stack kiosk-history" aria-label="History">

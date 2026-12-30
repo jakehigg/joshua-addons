@@ -269,6 +269,28 @@ async def member_ledger(request: Request) -> Response:
     return JSONResponse(await server._in_session(work))
 
 
+async def year_to_date(request: Request) -> Response:
+    """Give the XP that each active member earned since January 1 of the current year.
+
+    The year starts at January 1, 00:00 in the time zone of the household
+    (``CHORES_TZ``). The members come most XP first, and a member who earned
+    nothing has 0.
+    """
+    now = server._utc_now()
+    start = server._year_start(now)
+    year = server._local_today(now).year
+
+    async def work(session: AsyncSession) -> dict[str, Any]:
+        totals = await service.earned_since(session, start)
+        members = [
+            {"slug": total.member.slug, "name": total.member.name, "earned": total.points}
+            for total in totals
+        ]
+        return {"year": year, "members": members}
+
+    return JSONResponse(await server._in_session(work))
+
+
 async def list_chores(request: Request) -> Response:
     slug = request.query_params.get("slug") or None
     overdue_only = _flag(request, "overdue_only")
@@ -404,6 +426,7 @@ def _routes() -> list[Route]:
         _route("/members/{slug}/ledger", member_ledger, ["GET"]),
         _route("/members/{slug}/award", award, ["POST"], guarded=True),
         _route("/members/{slug}/deduct", deduct, ["POST"], guarded=True),
+        _route("/year-to-date", year_to_date, ["GET"]),
         _route("/chores", list_chores, ["GET"]),
         _route("/chores", add_chore, ["POST"], guarded=True),
         _route(chore, change_chore, ["PATCH", "PUT"], guarded=True),

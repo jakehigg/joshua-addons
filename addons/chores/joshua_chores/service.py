@@ -100,6 +100,14 @@ class LedgerResult:
     balance: int
 
 
+@dataclass(frozen=True)
+class EarnedTotal:
+    """The XP that one member earned in a period."""
+
+    member: Member
+    points: int
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -216,6 +224,38 @@ async def balance(session: AsyncSession, member_id: int) -> int:
         )
     )
     return int(total or 0)
+
+
+async def earned_since(
+    session: AsyncSession, start: datetime, include_inactive: bool = False
+) -> list[EarnedTotal]:
+    """Return the XP that each member earned at or after ``start``, most XP first.
+
+    Earned XP is the sum of the ledger rows that add XP (``amount`` more than
+    0). A deduction does not lower the total. A member with no such row has
+    0 and stays in the list. Two members with the same total come in the
+    order of ``list_members``. Inactive members are not in the list unless
+    ``include_inactive`` is true. This function does not write.
+    """
+    earned = func.coalesce(func.sum(Transaction.amount), 0)
+    query = (
+        select(Member, earned)
+        .outerjoin(
+            Transaction,
+            (Transaction.member_id == Member.id)
+            & (Transaction.amount > 0)
+            & (Transaction.created_at >= start),
+        )
+        .group_by(Member.id)
+    )
+    if not include_inactive:
+        query = query.where(Member.is_active.is_(True))
+    totals = [
+        EarnedTotal(member=member, points=int(points or 0))
+        for member, points in (await session.execute(query)).all()
+    ]
+    totals.sort(key=lambda total: (-total.points, total.member.sort_order, total.member.id))
+    return totals
 
 
 async def ledger(

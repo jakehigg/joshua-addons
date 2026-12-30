@@ -73,6 +73,13 @@ def _local_today(now: datetime) -> date:
     return now.astimezone(_config().tz).date()
 
 
+def _year_start(now: datetime) -> datetime:
+    """Return the UTC instant of January 1, 00:00 of the current year in ``CHORES_TZ``."""
+    tz = _config().tz
+    year = now.astimezone(tz).year
+    return datetime(year, 1, 1, tzinfo=tz).astimezone(UTC)
+
+
 @asynccontextmanager
 async def lifespan(server: MCPServer) -> AsyncIterator[dict[str, Any]]:
     """Check the settings, build the engine, run the migrations, and open the session factory.
