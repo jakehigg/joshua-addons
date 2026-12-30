@@ -108,6 +108,10 @@ releases, with the images and the packaged chart, are at
   the image is at that version as the fallback. So a task can use the same
   newest models as the core.
 
+- Every addon runs on the `mcp` package 2.4.1. The addons ask for `mcp` 2.4.1
+  or newer, and the lock holds that version. The tools, the resources, and the
+  HTTP routes of each addon do not change.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull
