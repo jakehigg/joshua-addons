@@ -168,9 +168,9 @@ The worker gives the Claude CLI this environment:
 
 ## Which CLI runs
 
-The SDK (claude-agent-sdk 0.2.158) starts the CLI that it bundles, 2.1.280,
+The SDK (claude-agent-sdk 0.2.205) starts the CLI that it bundles, 2.1.358,
 before it looks on `PATH`. The image also installs
-`@anthropic-ai/claude-code@2.1.280`, the same version. The SDK uses that CLI
+`@anthropic-ai/claude-code@2.1.358`, the same version. The SDK uses that CLI
 only when the bundled CLI is missing. Node stays in the image for that CLI,
 and because the model runs the formatter and the tests of a JavaScript
 project with Bash.

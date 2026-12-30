@@ -102,6 +102,12 @@ releases, with the images and the packaged chart, are at
   installs the npm CLI at the same version as the fallback. So a task can use
   a model that the API gives only to CLI 2.1.280 or newer.
 
+- `developer`: the worker installs `claude-agent-sdk` 0.2.205, which is the
+  minor that joshua-ai core requires (0.2.165 or newer). The worker image runs
+  Claude Code CLI 2.1.358, the CLI that this SDK bundles, and the npm CLI in
+  the image is at that version as the fallback. So a task can use the same
+  newest models as the core.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull
