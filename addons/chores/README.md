@@ -66,25 +66,25 @@ The web UI has two views.
   screen shows the word in `MANAGER_LABEL`. The browser keeps the PIN for
   the tab only (session storage). Two tabs are below the header:
   - **Chores**: select an active member to see the balance, the chores, the
-    **Year to date** summary, and the ledger. You can add, edit, and delete
-    chores, and award or deduct XP. When there are no members, add a member
-    first.
+    **Year to date** XP of every member, and the ledger. You can add, edit,
+    and delete chores, and award or deduct XP. When there are no members,
+    add a member first.
   - **Members**: the list of all members, also the inactive ones. You can
     add a member (a slug and a name), rename a member, activate or deactivate
     a member, and move a member up or down in the lists.
 - **Kiosk screen** at `/<slug>`, for a tablet or a phone. It needs no PIN.
   It shows the name and the balance of one member, the active chores of
-  that member sorted by due date, the **Year to date** summary, and the 50
-  newest ledger rows. An overdue chore has a mark. The member taps **Done**
-  to complete a chore. After a tap, the button stays off for 5 seconds or
-  for `COOLDOWN_SECONDS`, the longer of the two.
+  that member sorted by due date, the **Year to date** XP of that member,
+  and the 50 newest ledger rows. An overdue chore has a mark. The member
+  taps **Done** to complete a chore. After a tap, the button stays off for
+  5 seconds or for `COOLDOWN_SECONDS`, the longer of the two.
 
-The **Year to date** summary gives the XP that each active member earned
-since January 1 of the current year, with the most XP first. A member who
-earned nothing in the year is in the summary with 0. On a kiosk screen the
-type is large, and the row of the member of that screen has the accent
-color. Earned XP is the sum of the ledger rows that add XP, so a deduction
-does not lower the total.
+The **Year to date** section gives the XP that a member earned since January
+1 of the current year. On the manager page it is the list of each active
+member, with the most XP first, and a member who earned nothing in the year
+is in the list with 0. A kiosk screen shows only the XP of its own member,
+in large type, and 0 when that member earned nothing. Earned XP is the sum
+of the ledger rows that add XP, so a deduction does not lower the total.
 
 The kiosk screen asks for `GET /version` each minute. When the version
 changes, the screen loads the page again. Thus a kiosk takes a new release

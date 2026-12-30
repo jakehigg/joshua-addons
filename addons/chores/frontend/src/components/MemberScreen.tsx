@@ -216,7 +216,7 @@ export default function MemberScreen() {
           })}
         </ul>
 
-        <YearToDateSection summary={ytd} className="kiosk-ytd" mySlug={slug} />
+        <YearToDateSection summary={ytd} className="kiosk-ytd" slug={slug} />
 
         {ledger.length > 0 && (
           <section className="j-stack kiosk-history" aria-label="History">

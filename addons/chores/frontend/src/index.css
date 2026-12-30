@@ -231,17 +231,14 @@
   cursor: not-allowed;
 }
 
-/* The year-to-date summary. On the kiosk the type is large, so a person
-   reads it from across the room, and the row of the member of the screen has
-   the accent color. */
+/* The year-to-date summary. The manager page has the list of the members.
+   The kiosk has the one value of its member, in large type, so a person
+   reads it from across the room. */
 .kiosk-ytd, .manager-ytd { gap: 8px; }
 .ytd-row { gap: 16px; }
 .ytd-name { overflow-wrap: anywhere; }
 .ytd-xp { flex: none; font-weight: 700; white-space: nowrap; color: var(--j-muted); }
-.kiosk-ytd .ytd-name { font-size: 1.25rem; font-weight: 600; }
-.kiosk-ytd .ytd-xp { font-size: 1.5rem; font-weight: 800; }
-.ytd-row.me { background: var(--j-accent-soft); }
-.ytd-row.me .ytd-xp { color: var(--j-accent); }
+.ytd-mine { font-size: 2rem; font-weight: 800; color: var(--j-accent); }
 
 /* The history scrolls inside, so the chore list stays on the screen. */
 .kiosk-history { gap: 8px; }
