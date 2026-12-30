@@ -14,6 +14,19 @@ export interface Member {
   balance_dollars: string | null
 }
 
+// One member in the year-to-date summary. `earned` is the XP that the member
+// earned since January 1, in the time zone of the household.
+export interface YearToDateMember {
+  slug: string
+  name: string
+  earned: number
+}
+
+export interface YearToDate {
+  year: number
+  members: YearToDateMember[]
+}
+
 export type Frequency = 'daily' | 'weekly' | 'monthly' | 'one_off'
 
 export const FREQUENCY_LABEL: Record<Frequency, string> = {
@@ -173,6 +186,8 @@ export const api = {
     apiFetch<Transaction[]>(`/api/members/${enc(slug)}/ledger${query({ limit })}`),
 
   getChores: (slug?: string) => apiFetch<ChoreList>(`/api/chores${query({ slug })}`),
+
+  getYearToDate: () => apiFetch<YearToDate>('/api/year-to-date'),
 
   completeChore: (choreId: number, note?: string) =>
     apiFetch<CompleteResult>(`/api/chores/${choreId}/complete`, {

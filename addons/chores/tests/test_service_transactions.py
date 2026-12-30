@@ -1,4 +1,4 @@
-"""award, deduct, balance, and ledger."""
+"""award, deduct, balance, the ledger, and the XP earned in a period."""
 
 from __future__ import annotations
 
@@ -108,3 +108,98 @@ async def test_ledger_of_no_member_gives_the_rows_of_all_members(
 async def test_ledger_refuses_a_bad_limit(session: AsyncSession, limit) -> None:
     with pytest.raises(service.InvalidArgument, match="limit"):
         await service.ledger(session, 1, limit=limit)
+
+
+# earned_since
+
+YEAR_START = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+async def _ledger_row(
+    session: AsyncSession, member_id: int, amount: int, when: datetime, source: str = "one_off"
+) -> None:
+    session.add(
+        Transaction(
+            member_id=member_id,
+            amount=amount,
+            description="row",
+            source=source,
+            created_at=when,
+        )
+    )
+    await session.commit()
+
+
+async def test_earned_since_leaves_out_a_row_of_last_year(
+    session: AsyncSession, add_test_member
+) -> None:
+    member = await add_test_member()
+    await _ledger_row(session, member.id, 30, YEAR_START - timedelta(days=1))
+    await _ledger_row(session, member.id, 12, YEAR_START + timedelta(days=1))
+
+    totals = await service.earned_since(session, YEAR_START)
+    assert [(total.member.slug, total.points) for total in totals] == [("alpha", 12)]
+
+
+async def test_earned_since_counts_a_row_at_the_start(
+    session: AsyncSession, add_test_member
+) -> None:
+    member = await add_test_member()
+    await _ledger_row(session, member.id, 7, YEAR_START)
+
+    totals = await service.earned_since(session, YEAR_START)
+    assert totals[0].points == 7
+
+
+async def test_earned_since_gives_zero_to_a_member_with_no_xp(
+    session: AsyncSession, add_test_member
+) -> None:
+    await add_test_member("alpha", "Alpha")
+    beta = await add_test_member("beta", "Beta")
+    await _ledger_row(session, beta.id, 5, YEAR_START + timedelta(days=2))
+
+    totals = await service.earned_since(session, YEAR_START)
+    assert [(total.member.slug, total.points) for total in totals] == [("beta", 5), ("alpha", 0)]
+
+
+async def test_earned_since_sorts_the_most_xp_first(session: AsyncSession, add_test_member) -> None:
+    alpha = await add_test_member("alpha", "Alpha")
+    beta = await add_test_member("beta", "Beta")
+    gamma = await add_test_member("gamma", "Gamma")
+    await _ledger_row(session, alpha.id, 10, YEAR_START + timedelta(days=1))
+    await _ledger_row(session, beta.id, 40, YEAR_START + timedelta(days=1))
+    await _ledger_row(session, beta.id, 5, YEAR_START + timedelta(days=2))
+    await _ledger_row(session, gamma.id, 25, YEAR_START + timedelta(days=3))
+
+    totals = await service.earned_since(session, YEAR_START)
+    assert [(total.member.slug, total.points) for total in totals] == [
+        ("beta", 45),
+        ("gamma", 25),
+        ("alpha", 10),
+    ]
+
+
+async def test_earned_since_counts_only_the_rows_that_add_xp(
+    session: AsyncSession, add_test_member
+) -> None:
+    member = await add_test_member()
+    await _ledger_row(session, member.id, 20, YEAR_START + timedelta(days=1))
+    await _ledger_row(session, member.id, -8, YEAR_START + timedelta(days=2), source="withdrawal")
+
+    totals = await service.earned_since(session, YEAR_START)
+    assert totals[0].points == 20
+    assert await service.balance(session, member.id) == 12
+
+
+async def test_earned_since_leaves_out_an_inactive_member(
+    session: AsyncSession, add_test_member
+) -> None:
+    await add_test_member("alpha", "Alpha")
+    beta = await add_test_member("beta", "Beta")
+    await _ledger_row(session, beta.id, 9, YEAR_START + timedelta(days=1))
+    await service.set_member(session, "beta", is_active=False)
+
+    active = await service.earned_since(session, YEAR_START)
+    assert [total.member.slug for total in active] == ["alpha"]
+    everyone = await service.earned_since(session, YEAR_START, include_inactive=True)
+    assert [(total.member.slug, total.points) for total in everyone] == [("beta", 9), ("alpha", 0)]

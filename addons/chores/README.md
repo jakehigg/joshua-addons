@@ -73,10 +73,16 @@ The web UI has two views.
     a member, and move a member up or down in the lists.
 - **Kiosk screen** at `/<slug>`, for a tablet or a phone. It needs no PIN.
   It shows the name and the balance of one member, the active chores of
-  that member sorted by due date, and the 50 newest ledger rows. An overdue
-  chore has a mark. The member taps **Done** to complete a chore. After a
-  tap, the button stays off for 5 seconds or for `COOLDOWN_SECONDS`, the
-  longer of the two.
+  that member sorted by due date, the **Year to date** summary, and the 50
+  newest ledger rows. An overdue chore has a mark. The member taps **Done**
+  to complete a chore. After a tap, the button stays off for 5 seconds or
+  for `COOLDOWN_SECONDS`, the longer of the two.
+
+The **Year to date** summary gives the XP that each active member earned
+since January 1 of the current year, in large type, with the most XP first.
+A member who earned nothing in the year is in the summary with 0. The row of
+the member of the screen has the accent color. Earned XP is the sum of the
+ledger rows that add XP, so a deduction does not lower the total.
 
 The kiosk screen asks for `GET /version` each minute. When the version
 changes, the screen loads the page again. Thus a kiosk takes a new release
@@ -115,6 +121,7 @@ boundary for them, as for the UI.
 | `GET /api/members?include_inactive=true` | Lists the members with their balances. Without the flag, only the active members. |
 | `GET /api/members/{slug}` | Gives one member with the balance. |
 | `GET /api/members/{slug}/ledger?limit=50` | Lists the ledger rows of one member, newest first. |
+| `GET /api/year-to-date` | Gives the year and the XP that each active member earned since January 1, most XP first. A member who earned nothing has `0`. It does not write. |
 | `GET /api/chores?slug=&overdue_only=true` | Gives `today` and the active chores, sorted by due date. Without `slug`, the chores of all members. It does not write. |
 | `POST /api/chores/{id}/complete` | Records a completion. The body `{"note": ...}` is optional. The cooldown gives 409 and a `Retry-After` header. |
 

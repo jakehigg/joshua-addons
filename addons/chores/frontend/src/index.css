@@ -231,6 +231,15 @@
   cursor: not-allowed;
 }
 
+/* The year-to-date summary: large type, so a person reads it from across the
+   room. The row of the member of this screen has the accent color. */
+.kiosk-ytd { gap: 8px; }
+.ytd-row { gap: 16px; }
+.ytd-name { font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
+.ytd-xp { flex: none; font-size: 1.5rem; font-weight: 800; color: var(--j-muted); }
+.ytd-row.me { background: var(--j-accent-soft); }
+.ytd-row.me .ytd-xp { color: var(--j-accent); }
+
 /* The history scrolls inside, so the chore list stays on the screen. */
 .kiosk-history { gap: 8px; }
 .ledger-scroll { max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; }

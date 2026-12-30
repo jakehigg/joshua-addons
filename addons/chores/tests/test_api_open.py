@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import api_client
+from joshua_chores import server
 
 PIN = "test-pin-4242"
 MANAGER = {"Authorization": f"Bearer {PIN}"}
@@ -296,3 +297,69 @@ async def test_logs_never_contain_the_pin(app, caplog) -> None:
                 "/api/members", json={"slug": "b", "name": "B"}, headers={"Authorization": "x"}
             )
     assert all(PIN not in str(record.msg) for record in caplog.records)
+
+
+async def test_year_to_date_gives_the_xp_of_this_year_of_each_member(app, tmp_path) -> None:
+    async with api_client(app) as client:
+        await _seed(client)
+        response = await client.post(
+            "/api/members", json={"slug": "beta", "name": "Beta"}, headers=MANAGER
+        )
+        assert response.status_code == 201, response.text
+        award = {"points": 30, "description": "last year"}
+        assert (
+            await client.post("/api/members/alpha/award", json=award, headers=MANAGER)
+        ).status_code == 200
+        # Move that row into last year. No route writes a ledger row with a
+        # date, so the test writes the date.
+        with closing(sqlite3.connect(tmp_path / "chores.db")) as conn:
+            conn.execute("UPDATE transactions SET created_at = datetime(created_at, '-1 year')")
+            conn.commit()
+        award = {"points": 12, "description": "this year"}
+        assert (
+            await client.post("/api/members/beta/award", json=award, headers=MANAGER)
+        ).status_code == 200
+        # The route is open: this call carries no PIN.
+        response = await client.get("/api/year-to-date")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "year": datetime.now(UTC).year,
+        "members": [
+            {"slug": "beta", "name": "Beta", "earned": 12},
+            {"slug": "alpha", "name": "Alpha", "earned": 0},
+        ],
+    }
+
+
+async def test_year_to_date_starts_the_year_in_the_household_zone(
+    app, tmp_path, monkeypatch
+) -> None:
+    # 02:00 UTC on 1 January 2027 is 21:00 on 31 December 2026 in New York,
+    # so the year is 2026 and it started at 05:00 UTC on 1 January 2026.
+    monkeypatch.setenv("CHORES_TZ", "America/New_York")
+    monkeypatch.setattr(server, "_utc_now", lambda: datetime(2027, 1, 1, 2, 0, tzinfo=UTC))
+    async with api_client(app) as client:
+        await _seed(client)
+        for points, description in ((30, "before the year"), (12, "in the year")):
+            award = {"points": points, "description": description}
+            assert (
+                await client.post("/api/members/alpha/award", json=award, headers=MANAGER)
+            ).status_code == 200
+        # 03:00 UTC on 1 January 2026 is still 2025 in New York. The second
+        # row is in the middle of 2026 in both zones.
+        with closing(sqlite3.connect(tmp_path / "chores.db")) as conn:
+            conn.executemany(
+                "UPDATE transactions SET created_at = ? WHERE description = ?",
+                [
+                    ("2026-01-01 03:00:00", "before the year"),
+                    ("2026-06-01 12:00:00", "in the year"),
+                ],
+            )
+            conn.commit()
+        response = await client.get("/api/year-to-date")
+
+    assert response.json() == {
+        "year": 2026,
+        "members": [{"slug": "alpha", "name": "Alpha", "earned": 12}],
+    }
