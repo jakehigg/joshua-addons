@@ -122,6 +122,11 @@ releases, with the images and the packaged chart, are at
   or newer, and the lock holds that version. The tools, the resources, and the
   HTTP routes of each addon do not change.
 
+- The addons follow the version of joshua-ai. The next release is `v0.5.1`,
+  the version of the next joshua-ai release, so one version pins the core and
+  the addons together. The addons have no `0.5.0` release: the version goes
+  from `0.4.1` to `0.5.1`.
+
 ## 0.4.1 - 2026-11-27
 
 A `developer` task ends at the pushed branch, so Joshua writes the pull

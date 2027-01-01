@@ -17,6 +17,7 @@ Use `<old>` for the current version and `<new>` for the new version, with no
 | `addons/developer/values.yaml` | The tag of `env.WORKER_IMAGE` |
 | `charts/joshua-addon/ci/developer-values.yaml` | The tag of `env.WORKER_IMAGE` |
 | `addons/*/.env.example` | `JOSHUA_ADDONS_VERSION=<new>` |
+| `addons/developer/README.md` | The tag of the `FROM` line in "Using your own worker image" |
 | `docs/CHANGELOG.md` | Change `## Unreleased` to `## <new> - <date>`, and add an empty `## Unreleased` above it |
 
 No other doc names the current release. The `v0.0.1` in `docs/install.md`

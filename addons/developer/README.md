@@ -1178,7 +1178,7 @@ on the base image, so it keeps the worker program and the validators:
 1. Write a `Dockerfile` that starts at the base image of your release:
 
    ```dockerfile
-   FROM ghcr.io/jakehigg/joshua-addons-developer-worker:0.4.1
+   FROM ghcr.io/jakehigg/joshua-addons-developer-worker:0.5.1
    USER root
    RUN apt-get update && apt-get install -y --no-install-recommends <your tools> \
        && rm -rf /var/lib/apt/lists/*
